@@ -60,6 +60,11 @@ def run(request):
         for name in ("transcription", "audio", "visual", "facecam", "voice_isolation", "judge"):
             if name in form:
                 cfg["analysis"][name] = bool(form[name])
+        if form.get("fast_transcription"):
+            cfg["analysis"]["beam_size"] = 1
+            cfg["analysis"]["fast_transcription"] = True
+        if form.get("speech_language") in ("auto", "pt", "en", "ja", "es"):
+            cfg["analysis"]["language"] = form["speech_language"]
         if "audio_track" in form:
             cfg["analysis"]["audio_track"] = int(form["audio_track"])
         if form.get("facecam_roi"):

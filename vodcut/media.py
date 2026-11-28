@@ -264,6 +264,8 @@ def prepare(meta: dict, root: Path, cfg: dict, progress: Progress) -> tuple[list
             min_silence_duration_ms=int(features.get("vad_min_silence_ms", 400)),
             speech_pad_ms=200,
         )
+        fast = settings.get("fast_transcription", False)
+        decode_options = {"temperature": 0.0} if fast else {}
         signature = key(
             settings["model"],
             model_id.resolve().as_posix() if model_id.is_dir() else "",
@@ -274,13 +276,18 @@ def prepare(meta: dict, root: Path, cfg: dict, progress: Progress) -> tuple[list
             audio_map,
             afilter,
             vad_params,
-            "words-v2",
+            "words-fast-v1" if fast else "words-v2",
         )
         for i, (start, wav) in enumerate(waves):
             progress("transcribe", i / len(waves))
 
             def transcribe() -> list:
                 nonlocal model
+                with wave.open(str(wav), "rb") as stream:
+                    pcm = np.frombuffer(stream.readframes(stream.getnframes()), "<i2")
+                if not pcm.any():
+                    return []
+                samples = pcm.astype(np.float32) / 32768
                 if model is None:
                     from faster_whisper import WhisperModel
                     from faster_whisper.utils import download_model
@@ -306,13 +313,6 @@ def prepare(meta: dict, root: Path, cfg: dict, progress: Progress) -> tuple[list
                             "or disable transcription."
                         ) from exc
                 language = None if settings["language"] == "auto" else settings["language"]
-                with wave.open(str(wav), "rb") as stream:
-                    samples = (
-                        np.frombuffer(stream.readframes(stream.getnframes()), "<i2").astype(np.float32)
-                        / 32768
-                    )
-                if not samples.size:
-                    return []
                 segments, info = model.transcribe(
                     samples,
                     language=language,
@@ -320,6 +320,7 @@ def prepare(meta: dict, root: Path, cfg: dict, progress: Progress) -> tuple[list
                     vad_filter=True,
                     vad_parameters=vad_params,
                     beam_size=settings["beam_size"],
+                    **decode_options,
                 )
                 log.info("Transcribing chunk %s in %s", start, info.language)
                 return [

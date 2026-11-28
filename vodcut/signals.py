@@ -15,7 +15,6 @@ from .core import Progress, cache, key
 def audio_chunk(path: Path, cfg: dict) -> dict:
     """Use 25 ms frames, then retain only two measurements per second."""
     sr = cfg["sample_rate"]
-    import librosa
 
     with wave.open(str(path), "rb") as stream:
         raw = np.frombuffer(stream.readframes(stream.getnframes()), "<i2")
@@ -26,26 +25,21 @@ def audio_chunk(path: Path, cfg: dict) -> dict:
         count = math.ceil(len(y) / sr)
         y = np.pad(y, (0, count * sr - len(y)))
         hop = sr // 40
-        rms = librosa.feature.rms(y=y, frame_length=hop, hop_length=hop, center=False)[0]
-        zcr = librosa.feature.zero_crossing_rate(y, frame_length=hop, hop_length=hop, center=False)[0]
-        for level, crossings in zip(rms.reshape(-1, 40), zcr.reshape(-1, 40)):
-            db = float(20 * np.log10(max(0.000056, np.sqrt(np.mean(level**2)))))
-            pulses = np.count_nonzero((level[1:] > np.median(level)) & (level[:-1] <= np.median(level)))
-            # Repeated voiced bursts approximate laughter; sustained bright energy approximates a yell.
-            brightness = float(np.mean(crossings))
-            voice = min(1, brightness * cfg["vocal_zcr_scale"]) * min(
-                1, max(0, (db - cfg["vocal_floor_db"]) / cfg["vocal_range_db"])
-            )
-            result["vocal"].append(
-                float(
-                    voice
-                    * max(
-                        min(1, pulses / cfg["vocal_pulses"]),
-                        min(1, np.max(level) * cfg["vocal_peak_scale"]),
-                    )
-                )
-            )
-            result["db"].append(db)
+        frames = y.reshape(count, 40, hop)
+        levels = np.sqrt(np.mean(frames**2, axis=2))
+        db = 20 * np.log10(np.maximum(0.000056, np.sqrt(np.mean(levels**2, axis=1))))
+        # Each 25 ms frame starts with no crossing; zero counts as positive.
+        negative = frames < 0
+        crossings = np.count_nonzero(negative[:, :, 1:] != negative[:, :, :-1], axis=(1, 2))
+        brightness = crossings / sr
+        above = levels > np.median(levels, axis=1, keepdims=True)
+        pulses = np.count_nonzero(above[:, 1:] & ~above[:, :-1], axis=1)
+        voice = np.minimum(1, brightness * cfg["vocal_zcr_scale"]) * np.clip(
+            (db - cfg["vocal_floor_db"]) / cfg["vocal_range_db"], 0, 1
+        )
+        strength = np.maximum(pulses / cfg["vocal_pulses"], levels.max(axis=1) * cfg["vocal_peak_scale"])
+        result["vocal"].extend((voice * np.minimum(1, strength)).tolist())
+        result["db"].extend(db.tolist())
     return result
 
 

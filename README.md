@@ -7,9 +7,11 @@ A local review desk for editors clipping long livestreams. Load a VOD, rank mome
 Abra [VODCut-Studio.exe](https://github.com/V27-CAP/Vod-Review/blob/main/downloads/VODCut-Studio.exe) e clique em **Download** no GitHub. Entre com a conta que tem acesso a este repositório privado.
 
 1. Feche a versão anterior do VODCut e dê dois cliques no novo **VODCut-Studio.exe**.
-2. Clique em **Escolher vídeo…**, escolha o **Preset de edição** (**Funny Moments** 5–55s, **Best Moments / Story Edit** 10–240s com fusão de picos próximos, ou **Short Clips** 15–90s) e o idioma dos títulos/IA (**English** ou **Português**), procure sua gravação e selecione **Analisar vídeo**. Você também pode arrastar a gravação para a janela. Para escolher a faixa do microfone, marcar a facecam/avatar VTuber, configurar a IA ou incluir o chat da live, abra **Configurar OBS, facecam, IA e chat…**.
+2. Clique em **Escolher vídeo…**, escolha o **Preset de edição** (**Funny Moments** 5–55s, **Best Moments / Story Edit** 10–240s com fusão de picos próximos, ou **Short Clips** 15–90s) e o idioma dos títulos/IA (**English** ou **Português**), procure sua gravação e selecione **Analisar vídeo**. Você também pode arrastar a gravação para a janela. Para escolher a faixa do microfone, marcar a facecam/avatar VTuber, configurar a IA ou incluir o chat da live, abra **Opções avançadas…**.
 3. Selecione um destaque e clique em **Reproduzir** para assistir no próprio painel de revisão. Clique em **Parar prévia** para voltar à miniatura. Use **Editar post** para alterar descrição, contexto e hashtags. Clique em **Aprovar corte** e depois em **Exportar aprovados…** para gerar os arquivos.
 4. Abra **Preferências** para escolher o tema vermelho, escuro ou branco e o idioma. A fonte Open Sans vem no executável.
+
+No aplicativo, a transcrição rápida usa o modelo local e mantém os tempos de cada palavra. Em **Opções avançadas**, escolha o **Idioma da fala** se a gravação estiver em um único idioma. A opção **Transcrição detalhada (mais lenta)** compara mais hipóteses de texto.
 
 A janela usa controles nativos do Windows e abre diretamente pelo executável. Python, FFmpeg e Whisper só entram em ação quando você solicita uma operação. O pacote também inclui um reprodutor de prévia para computadores sem o codec do Windows. A primeira análise prepara as ferramentas locais e reutiliza a instalação da versão anterior quando disponível. Reserve 1,4 GB livres para as ferramentas, além do espaço para seus vídeos e cortes. [Ver a interface do aplicativo](downloads/VODCut-Interface.png)
 
@@ -73,7 +75,7 @@ The pipeline uses one-second score bins. It computes robust percentile normaliza
 | clips.min_score, top_n, context_bonus | Control the admission threshold, proposal count and preference for peaks surrounded by speech. The score ranks suggestions within a recording. |
 | judge | Configure a local model server, top shortlist size and score blend. This stage is off by default. |
 
-Laughter and screams use acoustic heuristics based on librosa RMS, zero crossings, changes in energy and repeated pulses. Game sound, music and multiple voices can trigger the same patterns. Transcript reaction words, chat reactions and spoken setup provide additional evidence. Quiet jokes without these cues can be missed. The optional visual signal measures frame-to-frame differences in small grayscale samples. It is intended for broad scene or motion changes.
+Laughter and screams use acoustic heuristics based on RMS, zero crossings, changes in energy and repeated pulses. Game sound, music and multiple voices can trigger the same patterns. Transcript reaction words, chat reactions and spoken setup provide additional evidence. Quiet jokes without these cues can be missed. The optional visual signal measures frame-to-frame differences in small grayscale samples. It is intended for broad scene or motion changes.
 
 ### Chat formats
 

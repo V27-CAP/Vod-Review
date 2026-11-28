@@ -16,11 +16,11 @@ import (
 )
 
 type options struct {
-	preset, outputLang                                        string
-	transcribe, audio, visual, facecam, voiceIsolation, judge bool
-	audioTrack                                                int
-	facecamROI                                                *FacecamROI
-	min, max, limit                                           int
+	preset, outputLang, speechLang                                            string
+	transcribe, detailedSpeech, audio, visual, facecam, voiceIsolation, judge bool
+	audioTrack                                                                int
+	facecamROI                                                                *FacecamROI
+	min, max, limit                                                           int
 }
 
 type presetDef struct {
@@ -80,8 +80,8 @@ func (u *desk) analysisDialog(path string) {
 	var toggle *walk.PushButton
 	var accept, cancel, probeBtn, facecamBtn, aiBtn *walk.PushButton
 	var chat, video *walk.LineEdit
-	var audio, transcribe, visual, voiceIso, facecamBox, judge *walk.CheckBox
-	var presetBox, langBox, trackBox *walk.ComboBox
+	var audio, transcribe, visual, voiceIso, facecamBox, judge, detailed *walk.CheckBox
+	var presetBox, langBox, trackBox, speechBox *walk.ComboBox
 	var facecamLabel, aiLabel *walk.Label
 	var lo, hi, count *walk.NumberEdit
 
@@ -97,6 +97,13 @@ func (u *desk) analysisDialog(path string) {
 		curLangIdx = 1
 	}
 
+	speechIDs := []string{"auto", "pt", "en", "ja", "es"}
+	speechIndex := 0
+	for i, id := range speechIDs {
+		if id == u.opts.speechLang {
+			speechIndex = i
+		}
+	}
 	var probed ProbeResult
 	var hasProbe bool
 	var trackIDs = []int{-1}
@@ -258,6 +265,11 @@ func (u *desk) analysisDialog(path string) {
 				}},
 			}},
 			Composite{AssignTo: &advanced, Visible: false, Layout: VBox{MarginsZero: true, Spacing: 6}, Children: []Widget{
+				Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
+					Label{Text: t("Idioma da fala", "Spoken language")},
+					ComboBox{AssignTo: &speechBox, Model: []string{t("Automático", "Automatic"), "Português", "English", "日本語", "Español"}, CurrentIndex: speechIndex},
+					CheckBox{AssignTo: &detailed, Checked: u.opts.detailedSpeech, Text: t("Transcrição detalhada (mais lenta)", "Detailed transcription (slower)")},
+				}},
 				Label{Text: t("Áudio da gravação", "Recording audio"), Font: font(10, true)},
 				Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
 					Label{Text: t("Faixa de áudio do microfone (OBS):", "OBS microphone audio track:")},
@@ -350,12 +362,18 @@ func (u *desk) analysisDialog(path string) {
 					if idx := langBox.CurrentIndex(); idx >= 0 && idx < len(langIDs) {
 						selectedLang = langIDs[idx]
 					}
+					selectedSpeech := "auto"
+					if idx := speechBox.CurrentIndex(); idx >= 0 && idx < len(speechIDs) {
+						selectedSpeech = speechIDs[idx]
+					}
 					var savedROI *FacecamROI
 					if currentROI != nil {
 						cp := *currentROI
 						savedROI = &cp
 					}
 					u.opts = options{
+						speechLang:     selectedSpeech,
+						detailedSpeech: detailed.Checked(),
 						preset:         selectedPreset,
 						outputLang:     selectedLang,
 						transcribe:     transcribe.Checked(),
@@ -390,20 +408,22 @@ func (u *desk) analysisDialog(path string) {
 	}
 	o := u.opts
 	reqOpts := map[string]any{
-		"path":            u.source,
-		"chat":            u.chat,
-		"preset":          o.preset,
-		"output_language": o.outputLang,
-		"transcription":   o.transcribe,
-		"audio":           o.audio,
-		"visual":          o.visual,
-		"facecam":         o.facecam,
-		"voice_isolation": o.voiceIsolation,
-		"audio_track":     o.audioTrack,
-		"judge":           o.judge,
-		"min_seconds":     o.min,
-		"max_seconds":     o.max,
-		"top_n":           o.limit,
+		"path":               u.source,
+		"chat":               u.chat,
+		"preset":             o.preset,
+		"output_language":    o.outputLang,
+		"transcription":      o.transcribe,
+		"speech_language":    o.speechLang,
+		"fast_transcription": !o.detailedSpeech,
+		"audio":              o.audio,
+		"visual":             o.visual,
+		"facecam":            o.facecam,
+		"voice_isolation":    o.voiceIsolation,
+		"audio_track":        o.audioTrack,
+		"judge":              o.judge,
+		"min_seconds":        o.min,
+		"max_seconds":        o.max,
+		"top_n":              o.limit,
 		"ai": map[string]any{
 			"provider": u.ai.Provider,
 			"endpoint": u.ai.Endpoint,

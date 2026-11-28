@@ -106,7 +106,6 @@ def rank(
                 ):
                     target["start"] = new_a
                     target["end"] = new_b
-                    target["transcript"] = snippet(segments, new_a, new_b)
                     merged = target.get("merged_peaks", 1) + 1
                     target["merged_peaks"] = merged
                     if merged <= 4:
@@ -131,13 +130,14 @@ def rank(
                 breakdown=parts,
                 signals=leading,
                 context=bool(context[p]),
-                transcript=snippet(segments, a, b),
                 status="pending",
                 thumbnail=f"p{p}.jpg",
             )
         )
         if not merge_gap and len(clips) >= c["top_n"]:
             break
+    for clip in clips:
+        clip["transcript"] = snippet(segments, clip["start"], clip["end"])
     if merge_gap > 0:
         clips.sort(key=lambda x: -x["score"])
     return clips, [round(float(x.max()), 3) for x in np.array_split(scores, min(360, n))]
