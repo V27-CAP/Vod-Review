@@ -79,8 +79,9 @@ func (u *desk) playPreview(res PreviewResult, clip Clip) {
 	totalDuration := u.project.Meta.Duration
 
 	var panel, nativeControls *walk.Composite
-	var frame *walk.Composite
-	var timeLabel, markLabel *walk.Label
+	var frame, audioControls, markControls *walk.Composite
+	var more *walk.PushButton
+	var timeLabel *walk.Label
 	var seekSlider, volSlider *walk.Slider
 	var playPauseBtn, muteBtn *walk.PushButton
 	var speedBox *walk.ComboBox
@@ -268,8 +269,18 @@ func (u *desk) playPreview(res PreviewResult, clip Clip) {
 						refocusSeek()
 					}},
 					HSpacer{},
+					PushButton{AssignTo: &more, Text: t("Mais opções", "More options"), OnClicked: func() {
+						show := !audioControls.Visible()
+						audioControls.SetVisible(show)
+						markControls.SetVisible(show)
+						if show {
+							more.SetText(t("Menos opções", "Fewer options"))
+						} else {
+							more.SetText(t("Mais opções", "More options"))
+						}
+					}},
 				}},
-				Composite{Layout: HBox{MarginsZero: true, Spacing: 8}, Children: []Widget{
+				Composite{AssignTo: &audioControls, Visible: false, Layout: HBox{MarginsZero: true, Spacing: 8}, Children: []Widget{
 					Label{Text: t("Velocidade:", "Speed:")},
 					ComboBox{
 						AssignTo:     &speedBox,
@@ -314,7 +325,7 @@ func (u *desk) playPreview(res PreviewResult, clip Clip) {
 					},
 					HSpacer{},
 				}},
-				Composite{Layout: HBox{MarginsZero: true, Spacing: 6}, Children: []Widget{
+				Composite{AssignTo: &markControls, Visible: false, Layout: HBox{MarginsZero: true, Spacing: 6}, Children: []Widget{
 					PushButton{Text: t("Marcar início aqui", "Mark start here"), OnClicked: func() {
 						vodTime := currentVodTime()
 						if vodTime > clipPeak {
@@ -325,7 +336,7 @@ func (u *desk) playPreview(res PreviewResult, clip Clip) {
 						clipStart = vodTime
 						_ = u.start.SetValue(clipStart)
 						updateReadout(currentPosMs)
-						markLabel.SetText(fmt.Sprintf(t("Início marcado em %s · Salve para aplicar.", "Start marked at %s · Save to apply."), clockPrecise(clipStart)))
+						u.status.SetText(fmt.Sprintf(t("Início marcado em %s · Clique em Aprovar ou salve em Ajustar corte.", "Start marked at %s · Approve or save in Edit clip."), clockPrecise(clipStart)))
 						refocusSeek()
 					}},
 					PushButton{Text: t("Marcar fim aqui", "Mark end here"), OnClicked: func() {
@@ -338,16 +349,11 @@ func (u *desk) playPreview(res PreviewResult, clip Clip) {
 						clipEnd = vodTime
 						_ = u.end.SetValue(clipEnd)
 						updateReadout(currentPosMs)
-						markLabel.SetText(fmt.Sprintf(t("Fim marcado em %s · Salve para aplicar.", "End marked at %s · Save to apply."), clockPrecise(clipEnd)))
+						u.status.SetText(fmt.Sprintf(t("Fim marcado em %s · Clique em Aprovar ou salve em Ajustar corte.", "End marked at %s · Approve or save in Edit clip."), clockPrecise(clipEnd)))
 						refocusSeek()
 					}},
 					HSpacer{},
 				}},
-				Label{
-					AssignTo: &markLabel,
-					NoPrefix: true,
-					Text:     t("Dica: Espaço pausa/reproduz · Setas ←/→ pulam -5s/+5s.", "Tip: Space plays/pauses · Left/Right arrows seek -5s/+5s."),
-				},
 			},
 			}}}
 	widgets := []Widget{view}

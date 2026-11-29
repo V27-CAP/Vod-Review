@@ -39,7 +39,9 @@ type desk struct {
 	cutFields, postFields *walk.Composite
 	switchPage            *walk.PushButton
 	editorTitle           *walk.Label
-	postOpen              bool
+	postOpen, editing     bool
+	transcriptBox         *walk.Composite
+	interval              *walk.Label
 
 	previewCancel       context.CancelFunc
 	previewHost         *walk.Composite
@@ -284,19 +286,18 @@ func (u *desk) build() error {
 		},
 		Children: []Widget{
 			Composite{MaxSize: Size{Height: 64}, Background: solid(panel), Layout: HBox{Margins: Margins{20, 12, 20, 12}, Spacing: 10}, Children: []Widget{
-				brandMark(p), Label{Text: title, Font: font(20, true), TextColor: ink}, HSpacer{},
+				brandMark(p), Label{Text: title, Font: font(17, true), TextColor: ink},
+				Label{AssignTo: &u.file, Font: font(10, false), TextColor: muted, StretchFactor: 1, EllipsisMode: EllipsisEnd, NoPrefix: true}, HSpacer{},
 				PushButton{AssignTo: &u.load, Text: t("Trocar vídeo…", "Change video…"), OnClicked: u.pickVideo},
 				PushButton{Text: t("Preferências", "Preferences"), OnClicked: u.preferences},
 			}},
-			Composite{StretchFactor: 50, Background: solid(body), Layout: VBox{Alignment: AlignHNearVNear, Margins: Margins{18, 12, 18, 12}, Spacing: 10}, Children: []Widget{
-				Label{AssignTo: &u.file, Font: font(12, true), TextColor: muted, EllipsisMode: EllipsisEnd, NoPrefix: true},
+			Composite{StretchFactor: 50, Background: solid(body), Layout: VBox{Alignment: AlignHNearVNear, Margins: Margins{20, 16, 20, 12}, Spacing: 10}, Children: []Widget{
 				u.welcomePanel(),
-				Composite{AssignTo: &u.reviewArea, StretchFactor: 30, Visible: false, Layout: HBox{MarginsZero: true, Spacing: 12}, Children: []Widget{
-					Composite{StretchFactor: 4, Background: solid(panel), Layout: VBox{Margins: Margins{14, 10, 14, 12}, Spacing: 7}, Children: []Widget{
+				Composite{AssignTo: &u.reviewArea, StretchFactor: 30, Visible: false, Layout: HBox{MarginsZero: true, Spacing: 16}, Children: []Widget{
+					Composite{StretchFactor: 2, Background: solid(panel), Layout: VBox{Margins: Margins{16, 16, 16, 16}, Spacing: 12}, Children: []Widget{
 						Label{AssignTo: &u.queueTitle, Font: font(15, true), TextColor: ink},
 						Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
-							caption(t("Categoria", "Category")),
-							ComboBox{
+							ComboBox{ToolTipText: t("Filtrar destaques por categoria", "Filter highlights by category"),
 								AssignTo:     &u.catFilter,
 								Model:        filterLabels,
 								CurrentIndex: filterIdx,
@@ -318,18 +319,18 @@ func (u *desk) build() error {
 						ListBox{AssignTo: &u.queue, ItemStyler: clipRows{u}, Model: []string{}, Font: font(11, false), MinSize: Size{Width: 230, Height: 120}, OnCurrentIndexChanged: u.selectClip},
 						PushButton{AssignTo: &u.export, Text: t("Exportar aprovados…", "Export approved clips…"), OnClicked: u.exportDialog},
 					}},
-					Composite{StretchFactor: 7, Background: solid(panel), Layout: VBox{Margins: Margins{14, 10, 14, 12}, Spacing: 5}, Children: []Widget{
-						Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{Label{AssignTo: &u.editorTitle, Font: font(17, true), TextColor: ink}, HSpacer{}, PushButton{AssignTo: &u.preview, Text: t("Reproduzir", "Play"), OnClicked: func() {
+					Composite{StretchFactor: 6, Background: solid(panel), Layout: VBox{Margins: Margins{18, 16, 18, 16}, Spacing: 10}, Children: []Widget{
+						Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{Label{AssignTo: &u.editorTitle, Font: font(17, true), TextColor: ink, StretchFactor: 6, EllipsisMode: EllipsisEnd, NoPrefix: true}, HSpacer{}, PushButton{AssignTo: &u.preview, Text: t("Reproduzir", "Play"), OnClicked: func() {
 							if u.previewCancel != nil {
 								u.stopPreview()
 							} else {
 								u.edit("preview", "")
 							}
-						}}, PushButton{AssignTo: &u.switchPage, OnClicked: func() { u.showEditor(!u.postOpen) }}}},
-						ImageView{AssignTo: &u.image, Background: solid(walk.RGB(28, 28, 32)), Mode: ImageViewModeZoom, MinSize: Size{Height: 64}, StretchFactor: 2},
-						Composite{AssignTo: &u.previewHost, Visible: false, StretchFactor: 2, Layout: VBox{MarginsZero: true}},
-						Label{AssignTo: &u.reason, TextColor: muted, EllipsisMode: EllipsisEnd, NoPrefix: true},
-						Composite{AssignTo: &u.cutFields, Layout: VBox{MarginsZero: true, Spacing: 6}, Children: []Widget{
+						}}}},
+						ImageView{AssignTo: &u.image, Background: solid(walk.RGB(28, 28, 32)), Mode: ImageViewModeZoom, MinSize: Size{Height: 78}, StretchFactor: 10},
+						Composite{AssignTo: &u.previewHost, Visible: false, StretchFactor: 10, Layout: VBox{MarginsZero: true}},
+						Label{AssignTo: &u.interval, TextColor: muted},
+						Composite{AssignTo: &u.cutFields, Visible: false, Layout: VBox{MarginsZero: true, Spacing: 6}, Children: []Widget{
 							Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
 								field(t("Título do corte", "Clip title"), LineEdit{AssignTo: &u.name, MaxLength: 160}, 3),
 								field(t("Categoria", "Category"), ComboBox{AssignTo: &u.clipCategory, Model: catLabels, CurrentIndex: 0}, 2),
@@ -338,6 +339,9 @@ func (u *desk) build() error {
 								field(t("Início em segundos", "Start in seconds"), NumberEdit{AssignTo: &u.start, Decimals: 3, MinValue: 0, MaxValue: 9999999, Increment: 0.1}, 1),
 								field(t("Fim em segundos", "End in seconds"), NumberEdit{AssignTo: &u.end, Decimals: 3, MinValue: 0, MaxValue: 9999999, Increment: 0.1}, 1),
 							}},
+							Label{AssignTo: &u.reason, TextColor: muted, EllipsisMode: EllipsisEnd, NoPrefix: true},
+						}},
+						Composite{AssignTo: &u.transcriptBox, Layout: VBox{MarginsZero: true, Spacing: 3}, Children: []Widget{
 							caption(t("Transcrição", "Transcript")),
 							TextEdit{AssignTo: &u.words, ReadOnly: true, VScroll: true, MinSize: Size{Height: 46}, MaxSize: Size{Height: 78}},
 						}},
@@ -353,8 +357,16 @@ func (u *desk) build() error {
 							PushButton{AssignTo: &u.copyPostBtn, Text: t("Copiar post", "Copy post"), OnClicked: u.copyPost},
 						}},
 						Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
+							PushButton{AssignTo: &u.switchPage, OnClicked: func() {
+								if u.postOpen {
+									u.showEditor(false)
+								} else {
+									u.editing = !u.editing
+									u.showEditor(false)
+								}
+							}},
 							PushButton{AssignTo: &u.save, Text: t("Salvar ajustes", "Save edits"), OnClicked: func() { u.edit("edit", "") }},
-							PushButton{AssignTo: &u.reject, Text: t("Rejeitar", "Reject"), OnClicked: func() { u.edit("edit", "rejected") }},
+							HSpacer{}, PushButton{AssignTo: &u.reject, Text: t("Rejeitar", "Reject"), OnClicked: func() { u.edit("edit", "rejected") }},
 							PushButton{Name: "primary", AssignTo: &u.approve, Text: t("Aprovar corte", "Approve clip"), OnClicked: func() { u.edit("edit", "approved") }},
 						}},
 					}},
@@ -372,15 +384,28 @@ func (u *desk) build() error {
 }
 func (u *desk) showEditor(post bool) {
 	u.postOpen = post
-	u.switchPage.SetVisible(post)
-	u.cutFields.SetVisible(!post)
+	u.cutFields.SetVisible(u.editing && !post)
+	u.transcriptBox.SetVisible(!post && !u.editing)
+	u.interval.SetVisible(!post && !u.editing)
+	u.save.SetVisible(post || u.editing)
 	u.postFields.SetVisible(post)
 	if post {
 		u.editorTitle.SetText(u.t("Texto do post", "Post text"))
 		u.switchPage.SetText(u.t("Voltar ao corte", "Back to clip"))
+		return
+	}
+	heading := u.t("Revisão do corte", "Clip review")
+	if c := u.clip(); c != nil {
+		if name := strings.TrimSpace(u.name.Text()); name != "" {
+			heading = name
+		}
+		u.interval.SetText(fmt.Sprintf("%s  –  %s    ·    %s", clockPrecise(u.start.Value()), clockPrecise(u.end.Value()), u.clipCategory.Text()))
+	}
+	u.editorTitle.SetText(heading)
+	if u.editing {
+		u.switchPage.SetText(u.t("Ocultar ajustes", "Hide edits"))
 	} else {
-		u.editorTitle.SetText(u.t("Revisão do corte", "Clip review"))
-		u.switchPage.SetText(u.t("Editar post", "Edit post"))
+		u.switchPage.SetText(u.t("Ajustar corte", "Edit clip"))
 	}
 }
 
@@ -434,7 +459,7 @@ func (u *desk) populate() {
 	if u.project.Meta.Path == "" {
 		u.file.SetText(u.t("Área de importação", "Import workspace"))
 	}
-	u.queueTitle.SetText(fmt.Sprintf(u.t("Destaques  ·  %d de %d", "Highlights  ·  %d of %d"), len(rows), len(u.project.Clips)))
+	u.queueTitle.SetText(fmt.Sprintf(u.t("Destaques · %d", "Highlights · %d"), len(rows)))
 	idx := u.index
 	_ = u.queue.SetModel(rows)
 	if len(rows) > 0 {
@@ -445,7 +470,7 @@ func (u *desk) populate() {
 	}
 	u.selectClip()
 	if u.project.Project != "" {
-		u.status.SetText(fmt.Sprintf(u.t("Destaques: %d     Aprovados: %d", "Highlights: %d     Approved: %d"), len(u.project.Clips), approved))
+		u.status.SetText(fmt.Sprintf(u.t("%d cortes aprovados", "Approved clips: %d"), approved))
 	}
 }
 
@@ -459,6 +484,7 @@ func (u *desk) selectClip() {
 	old := u.bitmap
 	u.bitmap = nil
 	if c != nil {
+
 		u.name.SetText(c.Name)
 		_ = u.start.SetValue(c.Start)
 		_ = u.end.SetValue(c.End)
@@ -486,6 +512,7 @@ func (u *desk) selectClip() {
 			}
 		}
 	} else {
+		u.interval.SetText("")
 		u.name.SetText("")
 		_ = u.start.SetValue(0)
 		_ = u.end.SetValue(0)
@@ -496,6 +523,7 @@ func (u *desk) selectClip() {
 		u.words.SetText("")
 		u.reason.SetText(u.t("A prévia aparece ao selecionar um destaque.", "Select a highlight to preview it."))
 	}
+	u.showEditor(u.postOpen)
 	u.image.SetImage(u.bitmap)
 	if old != nil {
 		old.Dispose()

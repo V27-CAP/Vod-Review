@@ -8,7 +8,7 @@ Abra [VODCut-Studio.exe](https://github.com/V27-CAP/Vod-Review/blob/main/downloa
 
 1. Feche a versão anterior do VODCut e dê dois cliques no novo **VODCut-Studio.exe**.
 2. Clique em **Escolher vídeo…**, escolha o **Preset de edição** (**Funny Moments** 5–55s, **Best Moments / Story Edit** 10–240s com fusão de picos próximos, ou **Short Clips** 15–90s) e o idioma dos títulos/IA (**English** ou **Português**), procure sua gravação e selecione **Analisar vídeo**. Você também pode arrastar a gravação para a janela. Para escolher a faixa do microfone, marcar a facecam/avatar VTuber, configurar a IA ou incluir o chat da live, abra **Opções avançadas…**.
-3. Selecione um destaque e clique em **Reproduzir** para assistir no próprio painel de revisão. Clique em **Parar prévia** para voltar à miniatura. Use **Editar post** para alterar descrição, contexto e hashtags. Clique em **Aprovar corte** e depois em **Exportar aprovados…** para gerar os arquivos.
+3. Selecione um destaque e clique em **Reproduzir** para assistir no próprio painel de revisão. Clique em **Ajustar corte** para editar o título, a categoria, o início ou o fim. **Salvar ajustes** grava as mudanças. Use **Editar post** para alterar descrição, contexto e hashtags. Clique em **Aprovar corte** e depois em **Exportar aprovados…** para gerar os arquivos.
 4. Abra **Preferências** para escolher o tema vermelho, escuro ou branco e o idioma. A fonte Open Sans vem no executável.
 
 No aplicativo, a transcrição rápida usa o modelo local e mantém os tempos de cada palavra. Em **Opções avançadas**, escolha o **Idioma da fala** se a gravação estiver em um único idioma. A opção **Transcrição detalhada (mais lenta)** compara mais hipóteses de texto.

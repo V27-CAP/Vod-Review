@@ -211,21 +211,10 @@ func (u *desk) analysisDialog(path string) {
 					}
 				}},
 			}},
-			PushButton{AssignTo: &toggle, Text: t("Opções avançadas…", "Advanced options…"), OnClicked: func() {
-				show := !advanced.Visible()
-				advanced.SetVisible(show)
-				basic.SetVisible(!show)
-				if show {
-					toggle.SetText(t("Voltar aos ajustes de corte", "Back to clip settings"))
-				} else {
-					toggle.SetText(t("Opções avançadas…", "Advanced options…"))
-				}
-				d.SetSize(d.MinSize())
-			}},
 			Composite{AssignTo: &basic, Layout: VBox{MarginsZero: true, Spacing: 8}, Children: []Widget{
-				Label{Text: t("Estilo de edição e idioma", "Editing style and language"), Font: font(10, true)},
+
 				Composite{Layout: Grid{Columns: 2, MarginsZero: true}, Children: []Widget{
-					Label{Text: t("Tipo de corte", "Editing preset:")},
+					Label{Text: t("Tipo de corte", "Clip style")},
 					ComboBox{
 						AssignTo:     &presetBox,
 						Model:        presetLabels,
@@ -247,17 +236,19 @@ func (u *desk) analysisDialog(path string) {
 							}
 						},
 					},
-					Label{Text: t("Idioma dos títulos", "Titles / AI language:")},
+					Label{Text: t("Idioma dos títulos", "Title language")},
 					ComboBox{
 						AssignTo:     &langBox,
 						Model:        langLabels,
 						CurrentIndex: curLangIdx,
 					},
 				}},
-				Label{Text: t("Quais sinais procurar?", "Which signals should be used?"), Font: font(10, true)},
-				CheckBox{AssignTo: &audio, Checked: u.opts.audio, Text: t("Áudio · picos de volume, risadas e reações", "Audio · volume spikes, laughter and reactions")},
-				CheckBox{AssignTo: &transcribe, Checked: u.opts.transcribe, Text: t("Transcrição · usa as falas para encontrar contexto", "Transcription · use speech to find context")},
-				CheckBox{AssignTo: &visual, Checked: u.opts.visual, Text: t("Imagem geral · mudanças de cena e movimento", "Full video · scene changes and motion")},
+				Label{Text: t("Detectar momentos por", "Detect moments using"), Font: font(10, true)},
+				Composite{Layout: HBox{MarginsZero: true, Spacing: 14}, Children: []Widget{
+					CheckBox{AssignTo: &audio, Checked: u.opts.audio, Text: t("Áudio", "Audio"), ToolTipText: t("Volume, risadas e reações", "Volume, laughter and reactions")},
+					CheckBox{AssignTo: &transcribe, Checked: u.opts.transcribe, Text: t("Transcrição", "Transcript"), ToolTipText: t("Usar as falas da gravação", "Use recorded speech")},
+					CheckBox{AssignTo: &visual, Checked: u.opts.visual, Text: t("Movimento", "Motion"), ToolTipText: t("Buscar mudanças de cena", "Look for scene changes")}, HSpacer{},
+				}},
 				Composite{Layout: Grid{Columns: 2, MarginsZero: true}, Children: []Widget{
 					Label{Text: t("Duração mínima do corte (s)", "Minimum clip length (s)")}, num(&lo, u.opts.min, 900),
 					Label{Text: t("Duração máxima do corte (s)", "Maximum clip length (s)")}, num(&hi, u.opts.max, 900),
@@ -330,6 +321,17 @@ func (u *desk) analysisDialog(path string) {
 				}},
 			}},
 			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
+				PushButton{AssignTo: &toggle, Text: t("Opções avançadas…", "Advanced options…"), OnClicked: func() {
+					show := !advanced.Visible()
+					advanced.SetVisible(show)
+					basic.SetVisible(!show)
+					if show {
+						toggle.SetText(t("Voltar aos ajustes de corte", "Back to clip settings"))
+					} else {
+						toggle.SetText(t("Opções avançadas…", "Advanced options…"))
+					}
+					d.SetSize(d.MinSize())
+				}},
 				HSpacer{},
 				PushButton{AssignTo: &cancel, Text: t("Cancelar", "Cancel"), OnClicked: func() { d.Cancel() }},
 				PushButton{AssignTo: &accept, Text: t("Analisar vídeo", "Analyze video"), OnClicked: func() {
