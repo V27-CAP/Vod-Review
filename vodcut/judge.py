@@ -58,7 +58,8 @@ _STYLE_GUIDANCE = {
         " You are editing a fast-paced YouTube 'Funny Moments' livestream compilation (often VTuber or gaming collabs)."
         " Reward confidence-into-instant-fail disasters, escalating panic screams (forgetting controls, timers, crashes),"
         " deadpan/dry one-liners and double-meaning giggles even during quiet menus, absurd callbacks, and chaotic banter,"
-        " even when the clip relies on gameplay context. Down-rank routine NPC or game-radio dialogue without a strong streamer reaction."
+        " Look for a setup answered by a pun, a literal misunderstanding, or an immediate reversal. Quiet delivery counts."
+        " Judge the exchange from the supplied evidence; do not invent laughter or a second speaker. Down-rank routine NPC or game-radio dialogue without a strong streamer reaction."
     ),
     "best_moments": (
         " You are editing a long-form YouTube 'Best Moments' VOD highlight movie (often VTuber or gaming streams)."
@@ -370,6 +371,7 @@ def rerank(
             / (
                 key(
                     "judge-v3",
+                    _build_prompt(bool(image_sig), output_lang, style),
                     provider_name,
                     model,
                     endpoint,

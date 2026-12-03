@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 import unicodedata
 
+from .reactions import comedy_response
+
 CATEGORIES = ("funny", "intense", "cute", "story")
 
 CATEGORY_LABELS = {
@@ -47,7 +49,7 @@ _PATTERNS = {
     "funny": re.compile(
         r"k{3,}|(?:ha){2,}|(?:rs){2,}|(?:ja){3,}|www+|笑|草|"
         r"\[(?:laughter|laughing|snorts?)\]|"
-        r"blew up|i panicked|i forgot|not a compliment|that'?s what they call me|i'?m goated|i didn'?t notice|"
+        r"i panicked|not a compliment|that'?s what they call me|i'?m goated|"
         r"\b(?:kekw|lulw?|lma+o|lmfao|lol|rofl|piada|engraçad\w*|rindo|morri|zueira|troll\w*|meme|"
         r"funny|hilarious|joke|laugh\w*|cursed|bruh|shut up|excuse me|goddamn|bullshit|clown|idiot|fail\w*)\b",
         re.IGNORECASE,
@@ -55,7 +57,7 @@ _PATTERNS = {
     "intense": re.compile(
         r"!{2,}|\?!|\?\?|"
         r"\[(?:screaming|screams?|gasps?|panting)\]|"
-        r"oh my god|oh god|what the|what the hell|fucking hell|no,? no|no{3,}|a+h{3,}|we did it|i'?m dead|i'?m hit|i'?m panick\w*|too high|mission failed|time'?s up|jump ?scare|"
+        r"oh my god|oh god|what the|what the hell|fucking hell|no,? no|no{3,}|a+h{3,}|we did it|i'?m dead|i'?m hit|i'?m panick\w*|mission failed|time'?s up|jump ?scare|"
         r"\b(?:clutch|boss|morreu|caraca|caralho|meu deus|não acredito|nao acredito|socorro|insan\w*|absurd\w*|"
         r"corre|cuidado|susto|grit\w*|gg|ganhei|perdi|nervos\w*|tens\w*|crazy|omg|wtf|no way|let'?s go|"
         r"pog(?:champ)?|holy|fuck\w*|shit\w*|warning|missile|dodge|crash\w*|scary|terrifying|run|help)\b",
@@ -182,6 +184,9 @@ def classify_clip(clip: dict, lang: str = "en") -> dict:
         hits = len(pattern.findall(transcript))
         if hits:
             scores[cat] += min(1.2, 0.45 * hits)
+
+    if comedy_response(transcript):
+        scores["funny"] += 0.9
 
     scores["funny"] += (
         0.55 * float(breakdown.get("chat_laugh", 0))

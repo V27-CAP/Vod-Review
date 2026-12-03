@@ -90,6 +90,7 @@ def chat_features(path: Path, n: int, cfg: dict) -> dict:
     rate, laugh = np.zeros(count), np.zeros(count)
     users = [set() for _ in range(count)]
     pattern = re.compile(cfg["laughter_pattern"], re.IGNORECASE)
+    laughing_users = [set() for _ in range(count)]
     valid = 0
     total = 0
     for row in records(path):
@@ -105,7 +106,13 @@ def chat_features(path: Path, n: int, cfg: dict) -> dict:
             valid += 1
             i = int(stamp) // size
             rate[i] += 1
-            laugh[i] += bool(pattern.search(message))
+            # One named chatter can contribute one laugh per bin. Preserve
+            # message activity separately, including emotes and reposts.
+            visible_text = re.sub(r"(?:https?://|www\.)\S+", "", message, flags=re.I)
+            if pattern.search(visible_text) and (not author or author not in laughing_users[i]):
+                laugh[i] += 1
+                if author:
+                    laughing_users[i].add(author)
             if author:
                 users[i].add(author)
     if total and not valid:

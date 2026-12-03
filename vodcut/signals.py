@@ -10,6 +10,7 @@ import numpy as np
 from scipy.ndimage import maximum_filter1d, median_filter
 
 from .core import Progress, cache, key
+from .reactions import comedy_response
 
 
 def audio_chunk(path: Path, cfg: dict) -> dict:
@@ -195,8 +196,15 @@ def facecam_features(meta: dict, roi: dict, step: int, cfg: dict, progress: Prog
 def speech_features(segments: list, n: int, cfg: dict) -> np.ndarray:
     values = np.zeros(n)
     pattern = re.compile(cfg["reaction_pattern"], re.IGNORECASE)
-    for s in segments:
-        hits = len(pattern.findall(s["text"]))
+    for i, s in enumerate(segments):
+        text = s["text"]
+        start = s.get("start", s["end"])
+        previous = ""
+        if i and 0 <= start - segments[i - 1]["end"] <= 5:
+            previous = segments[i - 1]["text"]
+        hits = len(pattern.findall(text))
+        if comedy_response(text, previous):
+            hits = max(hits, cfg["reaction_hits"])
         if not hits:
             continue
         score = min(1.0, hits / cfg["reaction_hits"])

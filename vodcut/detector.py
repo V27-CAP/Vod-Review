@@ -210,7 +210,7 @@ def detect(
 
         progress("chat", 0)
         sig = key(
-            "chat-v1",
+            "chat-v2",
             identity(chat),
             *[
                 cfg["features"][k]

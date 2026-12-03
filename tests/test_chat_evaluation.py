@@ -34,7 +34,7 @@ class AnalysisTests(unittest.TestCase):
                 path.write_text(json.dumps(data))
                 paths.append(path)
             csvpath = Path(d) / "input.csv"
-            csvpath.write_text("time,user,message\n00:00:18,one,ABSOLUTELY\n")
+            csvpath.write_text("time,user,message\n00:00:18,one,🤣\n")
             for path in paths + [csvpath]:
                 s = chat_features(path, 90, config()["features"])
                 for values in s.values():
