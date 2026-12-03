@@ -9,9 +9,7 @@ from collections.abc import Iterator
 from fractions import Fraction
 from pathlib import Path
 
-import numpy as np
-
-from .core import Progress, cache, key, log
+from .core import Progress, cache, identity, key, log
 
 
 def ffmpeg(args: list, target: Path) -> None:
@@ -29,9 +27,15 @@ def ffmpeg(args: list, target: Path) -> None:
         temp.unlink(missing_ok=True)
 
 
-def probe(path: Path) -> dict:
+def probe(path: Path, cache_root: Path | None = None) -> dict:
     if path.suffix.lower() not in {".mp4", ".mov", ".mkv"} or not path.is_file():
         raise ValueError("Select an existing MP4, MKV or MOV file.")
+    if cache_root is not None:
+        return cache(cache_root / identity(path) / "probe-v1.json", lambda: _probe_metadata(path))
+    return _probe_metadata(path)
+
+
+def _probe_metadata(path: Path) -> dict:
     run = subprocess.run(
         ["ffprobe", "-v", "error", "-of", "json", "-show_format", "-show_streams", str(path)],
         capture_output=True,
@@ -283,6 +287,8 @@ def prepare(meta: dict, root: Path, cfg: dict, progress: Progress) -> tuple[list
 
             def transcribe() -> list:
                 nonlocal model
+                import numpy as np
+
                 with wave.open(str(wav), "rb") as stream:
                     pcm = np.frombuffer(stream.readframes(stream.getnframes()), "<i2")
                 if not pcm.any():

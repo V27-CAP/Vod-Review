@@ -4,6 +4,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from vodcut.core import config
 from vodcut.media import (
@@ -71,6 +72,18 @@ def _make_multitrack_video(path: Path) -> None:
 
 
 class VoiceAndFacecamTests(unittest.TestCase):
+    def test_probe_cache_tracks_source_changes(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("vodcut.media._probe_metadata") as inspect:
+            root = Path(tmp)
+            video = root / "vod.mkv"
+            video.touch()
+            inspect.side_effect = [{"duration": 60}, {"duration": 90}]
+            self.assertEqual(probe(video, root)["duration"], 60)
+            self.assertEqual(probe(video, root)["duration"], 60)
+            video.write_bytes(b"updated")
+            self.assertEqual(probe(video, root)["duration"], 90)
+            self.assertEqual(inspect.call_count, 2)
+
     def test_voice_filter_chain_modes(self):
         cfg = config()["features"]
         mixed = voice_filter_chain(2, isolate=True, features_cfg=cfg, dedicated_mic=False)

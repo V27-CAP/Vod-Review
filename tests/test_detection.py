@@ -37,6 +37,18 @@ class DetectionTests(unittest.TestCase):
                 self.assertTrue(0 <= a <= peak <= b <= total)
                 self.assertTrue(min(total, c["min_seconds"]) <= b - a <= c["max_seconds"])
 
+    def test_transcripts_follow_ranked_cuts_with_overlapping_speech(self):
+        audio = np.zeros(240)
+        audio[[35, 115, 190]] = [0.6, 0.8, 1.0]
+        segments = [
+            dict(start=0, end=170, text="long"),
+            dict(start=30, end=32, text="first"),
+            dict(start=115, end=119, text="second"),
+            dict(start=195, end=199, text="third"),
+        ]
+        clips, _ = rank({"loudness": audio}, segments, [], [], 240, self.cfg)
+        self.assertEqual([c["transcript"] for c in clips], ["third", "long second", "long first"])
+
     def test_snippet_uses_cut_words(self):
         s = dict(
             start=0,

@@ -11,6 +11,7 @@ from scipy.ndimage import maximum_filter1d
 from .core import CACHE, Progress, cache, identity, key
 from .media import ffmpeg, prepare, probe
 from .signals import audio_features, speech_features, visual_features
+from .transcript import snippet
 
 log = logging.getLogger("vodcut")
 
@@ -41,22 +42,6 @@ def bounds(peak: float, duration: float, starts: list, ends: list, c: dict) -> t
         end = min(duration, start + minimum)
         start = max(0, end - minimum)
     return round(start, 4), round(end, 4)
-
-
-def snippet(segments: list, start: float, end: float) -> str:
-    parts = []
-    for s in segments:
-        if s["start"] >= end:
-            break
-        if s["end"] <= start:
-            continue
-        words = s.get("words", [])
-        parts.append(
-            "".join(w["text"] for w in words if w["end"] > start and w["start"] < end).strip()
-            if words
-            else s["text"]
-        )
-    return " ".join(p for p in parts if p)
 
 
 def rank(
@@ -136,8 +121,12 @@ def rank(
         )
         if not merge_gap and len(clips) >= c["top_n"]:
             break
-    for clip in clips:
-        clip["transcript"] = snippet(segments, clip["start"], clip["end"])
+    # Visit cuts in time order while preserving the ranked order returned to the UI.
+    offset = 0
+    for clip in sorted(clips, key=lambda item: item["start"]):
+        while offset < len(segments) and segments[offset]["end"] <= clip["start"]:
+            offset += 1
+        clip["transcript"] = snippet(segments, clip["start"], clip["end"], offset)
     if merge_gap > 0:
         clips.sort(key=lambda x: -x["score"])
     return clips, [round(float(x.max()), 3) for x in np.array_split(scores, min(360, n))]
@@ -166,7 +155,7 @@ def detect(
     path = path.resolve()
     root = CACHE / identity(path)
     progress("probe", 0)
-    meta = probe(path)
+    meta = probe(path, CACHE)
     n = math.ceil(meta["duration"])
     progress("probe", 1)
     waves, segments = prepare(meta, root, cfg, progress)

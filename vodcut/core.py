@@ -200,7 +200,7 @@ def save(path: Path, data: Any) -> None:
     ) as stream:
         temp = Path(stream.name)
         try:
-            json.dump(data, stream, ensure_ascii=False, allow_nan=False)
+            stream.write(json.dumps(data, ensure_ascii=False, allow_nan=False))
         except Exception:
             stream.close()
             temp.unlink(missing_ok=True)

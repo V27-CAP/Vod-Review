@@ -20,7 +20,8 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .core import CACHE, ROOT, apply_preset, config, identity, key, read, save
-from .detector import detect, snippet
+from .detector import detect
+from .transcript import snippet
 from .media import ffmpeg
 
 WEB = Path(__file__).parent / "web"

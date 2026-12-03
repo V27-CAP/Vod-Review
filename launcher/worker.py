@@ -29,7 +29,7 @@ def run(request):
 
         video_path = Path(request["path"])
         progress("probe", 0)
-        meta = probe(video_path)
+        meta = probe(video_path, CACHE)
         frame_path = ""
         ts = 0.0
         if request.get("extract_frame", True):
@@ -119,7 +119,7 @@ def run(request):
         raise ValueError("O pico precisa estar dentro do corte. / Keep the peak inside the clip.")
     if action == "edit":
         from vodcut.classify import normalize_category, normalize_hashtags
-        from vodcut.detector import snippet
+        from vodcut.transcript import snippet
 
         name = request["name"].strip()
         if not name or request["status"] not in ("pending", "approved", "rejected"):
