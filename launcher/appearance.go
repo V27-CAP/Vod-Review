@@ -47,11 +47,18 @@ func (w paintedWidget) Create(b *Builder) error { return w.create(b) }
 var (
 	commonControls  = syscall.NewLazyDLL("comctl32.dll")
 	setSubclass     = commonControls.NewProc("SetWindowSubclass")
+	removeSubclass  = commonControls.NewProc("RemoveWindowSubclass")
 	nextSubclass    = commonControls.NewProc("DefSubclassProc")
 	fillRectProc    = syscall.NewLazyDLL("user32.dll").NewProc("FillRect")
-	buttonPaintProc = syscall.NewCallback(paintProc)
+	gdi32           = syscall.NewLazyDLL("gdi32.dll")
+	setDCBrushColor = gdi32.NewProc("SetDCBrushColor")
+	buttonPaintProc uintptr
 	painted         = map[win.HWND]buttonPaint{}
 )
+
+func init() {
+	buttonPaintProc = syscall.NewCallback(paintProc)
+}
 
 type buttonPaint struct {
 	p                     palette
@@ -70,10 +77,16 @@ func fitButton(w walk.Widget, text string, padding int) error {
 	}
 	h := w.Handle()
 	dc := win.GetDC(h)
+	if dc == 0 {
+		return nil
+	}
 	defer win.ReleaseDC(h, dc)
 	old := win.SelectObject(dc, win.HGDIOBJ(win.SendMessage(h, win.WM_GETFONT, 0, 0)))
 	defer win.SelectObject(dc, old)
-	chars, _ := syscall.UTF16FromString(text)
+	chars, err := syscall.UTF16FromString(text)
+	if err != nil || len(chars) <= 1 {
+		return nil
+	}
 	var size win.SIZE
 	if !win.GetTextExtentPoint32(dc, &chars[0], int32(len(chars)-1), &size) {
 		return nil
@@ -94,9 +107,12 @@ func installPaint(h win.HWND, s buttonPaint) {
 	}
 }
 func fillDC(dc win.HDC, r win.RECT, col walk.Color) {
-	b := win.CreateBrushIndirect(&win.LOGBRUSH{LbColor: win.COLORREF(col)})
-	defer win.DeleteObject(win.HGDIOBJ(b))
-	fillRectProc.Call(uintptr(dc), uintptr(unsafe.Pointer(&r)), uintptr(b))
+	brush := win.GetStockObject(win.DC_BRUSH)
+	prev, _, _ := setDCBrushColor.Call(uintptr(dc), uintptr(win.COLORREF(col)))
+	fillRectProc.Call(uintptr(dc), uintptr(unsafe.Pointer(&r)), uintptr(brush))
+	if uint32(prev) != 0xFFFFFFFF {
+		setDCBrushColor.Call(uintptr(dc), prev)
+	}
 }
 func paintProc(h win.HWND, msg uint32, wp, lp, id, data uintptr) uintptr {
 	s, ok := painted[h]
@@ -177,8 +193,7 @@ func paintProc(h win.HWND, msg uint32, wp, lp, id, data uintptr) uintptr {
 		if s.check || s.combo {
 			flags &^= win.DT_CENTER
 		}
-		txt, _ := syscall.UTF16FromString(s.text())
-		if len(txt) > 1 {
+		if txt, err := syscall.UTF16FromString(s.text()); err == nil && len(txt) > 1 {
 			win.DrawTextEx(dc, &txt[0], int32(len(txt)-1), &r, flags, nil)
 		}
 		win.SelectObject(dc, old)
@@ -196,6 +211,7 @@ func paintProc(h win.HWND, msg uint32, wp, lp, id, data uintptr) uintptr {
 			win.DeleteObject(win.HGDIOBJ(s.listBrush))
 		}
 		delete(painted, h)
+		removeSubclass.Call(uintptr(h), buttonPaintProc, id)
 	}
 	res, _, _ := nextSubclass.Call(uintptr(h), uintptr(msg), wp, lp)
 	switch msg {

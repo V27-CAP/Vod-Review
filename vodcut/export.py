@@ -1,17 +1,20 @@
 from __future__ import annotations
 
 import csv
+import os
 import re
 import shutil
 import tempfile
 import uuid
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from fractions import Fraction
 from pathlib import Path
+from typing import Any
 
 from .core import CACHE, Progress, identity, save
-from .media import ffmpeg
+from .media import ffmpeg, select_audio_track
 
 
 def tag(parent: ET.Element, name: str, value=None, **attrs: str) -> ET.Element:
@@ -73,10 +76,36 @@ def video_format(parent: ET.Element, m: dict, base: int, ntsc: bool, vertical: b
     )
 
 
+def _marker_comment(c: dict, lang: str) -> str:
+    from .classify import category_label
+
+    parts: list[str] = []
+    if c.get("category"):
+        parts.append(category_label(c["category"], lang))
+    score = c.get("score")
+    if isinstance(score, (int, float)) and not isinstance(score, bool):
+        parts.append(f"Score {score:.2f}")
+    detail = ""
+    reason = c.get("reason")
+    if isinstance(reason, dict):
+        detail = (reason.get(lang) or reason.get("en") or reason.get("pt") or "").strip()
+    elif isinstance(reason, str):
+        detail = reason.strip()
+    if not detail:
+        detail = (c.get("context_note") or "").strip()
+    if detail:
+        detail = re.sub(r"\s+", " ", detail)
+        if len(detail) > 160:
+            detail = detail[:157].rstrip() + "..."
+        parts.append(detail)
+    return " | ".join(parts) if parts else "Highlight peak"
+
+
 def xml_document(m: dict, clips: list, vertical: bool) -> ET.Element:
     path = Path(m["path"]).resolve()
     base, ntsc, fps = exchange_rate(m["fps"])
     duration = max(1, round(m["duration"] * fps))
+    lang = "en" if m.get("output_language") == "en" else "pt"
     root = ET.Element("xmeml", version="4")
     seq = tag(root, "sequence", id="sequence-1")
     tag(seq, "name", path.stem + " — VODCut")
@@ -135,7 +164,7 @@ def xml_document(m: dict, clips: list, vertical: bool) -> ET.Element:
                 tag(link, "clipindex", i)
         marker = tag(seq, "marker")
         tag(marker, "name", c["name"])
-        tag(marker, "comment", "Highlight peak")
+        tag(marker, "comment", _marker_comment(c, lang))
         tag(marker, "in", cursor + min(length - 1, max(0, round(c["peak"] * fps) - a)))
         tag(marker, "out", -1)
         cursor += length
@@ -193,15 +222,42 @@ def _clock(seconds: float) -> str:
     return f"{total // 3600:02d}:{(total // 60) % 60:02d}:{total % 60:02d}"
 
 
+def _chapter_time(seconds: float, use_hours: bool = False) -> str:
+    total = max(0, int(round(seconds)))
+    if use_hours or total >= 3600:
+        return f"{total // 3600:02d}:{(total // 60) % 60:02d}:{total % 60:02d}"
+    return f"{total // 60:02d}:{total % 60:02d}"
+
+
+def _csv_safe(value: Any) -> Any:
+    if not isinstance(value, str):
+        return value
+    stripped = value.lstrip(" \t\r\n")
+    if stripped and stripped[0] in ("=", "+", "-", "@"):
+        return "'" + value
+    return value
+
+
 def build_posts_text(clips: list, lang: str = "pt") -> str:
     from .classify import category_label, format_post
 
-    sections: list[str] = []
+    if not clips:
+        return ""
+    total_duration = sum(max(0.0, float(c["end"]) - float(c["start"])) for c in clips)
+    use_hours = total_duration >= 3600
+    chapter_lines = ["=== YouTube Chapters ==="]
+    offset = 0.0
+    for i, c in enumerate(clips, 1):
+        title = re.sub(r"\s+", " ", str(c.get("name") or f"Clip {i}").strip())
+        chapter_lines.append(f"{_chapter_time(offset, use_hours=use_hours)} {title}")
+        offset += max(0.0, float(c["end"]) - float(c["start"]))
+
+    sections: list[str] = ["\n".join(chapter_lines)]
     for i, c in enumerate(clips, 1):
         cat = category_label(c.get("category", "funny"), lang)
         header = f"=== {i:02d}. {c['name']} [{cat}] ({_clock(c['start'])} - {_clock(c['end'])}) ==="
         sections.append(header + "\n" + format_post(c, lang))
-    return "\n\n\n".join(sections) + ("\n" if sections else "")
+    return "\n\n\n".join(sections) + "\n"
 
 
 def deliver(project: dict, formats: list, vertical: bool, progress: Progress) -> Path:
@@ -229,6 +285,7 @@ def deliver(project: dict, formats: list, vertical: bool, progress: Progress) ->
             cats = [normalize_category(x) for x in (c.get("categories") or [cat])]
             tags = normalize_hashtags(c.get("hashtags"), cat, lang=lang)
             post = format_post(c, lang)
+            clip_duration = round(max(0.0, float(c["end"]) - float(c["start"])), 3)
             base_row = dict(
                 start=c["start"],
                 end=c["end"],
@@ -241,14 +298,24 @@ def deliver(project: dict, formats: list, vertical: bool, progress: Progress) ->
                 description=c.get("description", ""),
             )
             json_rows.append(dict(base_row, categories=cats, hashtags=tags, post=post))
-            csv_rows.append(
-                dict(
-                    base_row,
-                    categories=", ".join(category_label(x, lang) for x in cats),
-                    hashtags=" ".join(tags),
-                    post=post,
-                )
+            raw_csv_row = dict(
+                start=c["start"],
+                end=c["end"],
+                start_tc=_clock(c["start"]),
+                end_tc=_clock(c["end"]),
+                duration=clip_duration,
+                name=c["name"],
+                score=c["score"],
+                peak=c["peak"],
+                category=cat,
+                category_label=category_label(cat, lang),
+                context_note=c.get("context_note", ""),
+                description=c.get("description", ""),
+                categories=", ".join(category_label(x, lang) for x in cats),
+                hashtags=" ".join(tags),
+                post=post,
             )
+            csv_rows.append({k: _csv_safe(v) for k, v in raw_csv_row.items()})
         if "posts" in formats:
             (temp / "posts.txt").write_text(build_posts_text(clips, lang=lang), encoding="utf-8")
         if "json" in formats:
@@ -259,9 +326,21 @@ def deliver(project: dict, formats: list, vertical: bool, progress: Progress) ->
                 writer.writeheader()
                 writer.writerows(csv_rows)
         if "mp4" in formats:
-            for i, c in enumerate(clips, 1):
-                progress("render", (i - 1) / len(clips))
-                name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", c["name"])[:70].rstrip(". ")
+            vf = (
+                "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1"
+                if vertical
+                else "pad=ceil(iw/2)*2:ceil(ih/2)*2"
+            )
+            if meta.get("audio_tracks"):
+                track_idx = int(meta.get("selected_audio_track", -1))
+                audio_map = select_audio_track(meta, track_idx)[0]
+                if not audio_map.endswith("?"):
+                    audio_map += "?"
+            else:
+                audio_map = "0:a:0?"
+
+            def _render_clip(i: int, c: dict) -> None:
+                name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", c["name"])[:70].strip(". ") or "clip"
                 ffmpeg(
                     [
                         "-ss",
@@ -273,9 +352,9 @@ def deliver(project: dict, formats: list, vertical: bool, progress: Progress) ->
                         "-map",
                         f"0:{meta['video_index']}",
                         "-map",
-                        "0:a:0?",
+                        audio_map,
                         "-vf",
-                        "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+                        vf,
                         "-c:v",
                         "libx264",
                         "-crf",
@@ -290,11 +369,28 @@ def deliver(project: dict, formats: list, vertical: bool, progress: Progress) ->
                         "fast",
                         "-b:a",
                         "192k",
+                        "-avoid_negative_ts",
+                        "make_zero",
                         "-movflags",
                         "+faststart",
                     ],
                     temp / f"{i:03d}-{name}.mp4",
                 )
+
+            progress("render", 0)
+            workers = min(4, max(1, (os.cpu_count() or 2) // 2))
+            completed = 0
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = [pool.submit(_render_clip, i, c) for i, c in enumerate(clips, 1)]
+                try:
+                    for fut in as_completed(futures):
+                        fut.result()
+                        completed += 1
+                        progress("render", completed / len(clips))
+                except BaseException:
+                    for fut in futures:
+                        fut.cancel()
+                    raise
             progress("render", 1)
         progress("export", 1)
         temp.rename(dest)

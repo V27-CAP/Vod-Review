@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/lxn/walk"
 	. "github.com/lxn/walk/declarative"
@@ -21,6 +22,162 @@ type options struct {
 	audioTrack                                                                int
 	facecamROI                                                                *FacecamROI
 	min, max, limit                                                           int
+}
+
+type persistedUserOptions struct {
+	Preset         string      `json:"preset"`
+	OutputLang     string      `json:"output_lang"`
+	SpeechLang     string      `json:"speech_lang"`
+	Transcribe     *bool       `json:"transcribe,omitempty"`
+	DetailedSpeech *bool       `json:"detailed_speech,omitempty"`
+	Audio          *bool       `json:"audio,omitempty"`
+	Visual         *bool       `json:"visual,omitempty"`
+	Facecam        *bool       `json:"facecam,omitempty"`
+	VoiceIsolation *bool       `json:"voice_isolation,omitempty"`
+	Judge          *bool       `json:"judge,omitempty"`
+	AudioTrack     *int        `json:"audio_track,omitempty"`
+	FacecamROI     *FacecamROI `json:"facecam_roi,omitempty"`
+	Min            int         `json:"min"`
+	Max            int         `json:"max"`
+	Limit          int         `json:"limit"`
+	ExportFormats  []string    `json:"export_formats,omitempty"`
+	ExportVertical *bool       `json:"export_vertical,omitempty"`
+}
+
+func (u *desk) loadUserOptions() {
+	if u.optsPrefs == "" {
+		return
+	}
+	b, err := os.ReadFile(u.optsPrefs)
+	if err != nil {
+		return
+	}
+	var saved persistedUserOptions
+	if err := json.Unmarshal(b, &saved); err != nil {
+		return
+	}
+	for _, p := range editPresets {
+		if saved.Preset == p.id {
+			u.opts.preset = saved.Preset
+			break
+		}
+	}
+	if saved.OutputLang == "en" || saved.OutputLang == "pt" {
+		u.opts.outputLang = saved.OutputLang
+	}
+	for _, id := range []string{"auto", "pt", "en", "ja", "es"} {
+		if saved.SpeechLang == id {
+			u.opts.speechLang = saved.SpeechLang
+			break
+		}
+	}
+	if saved.Transcribe != nil {
+		u.opts.transcribe = *saved.Transcribe
+	}
+	if saved.DetailedSpeech != nil {
+		u.opts.detailedSpeech = *saved.DetailedSpeech
+	}
+	if saved.Audio != nil {
+		u.opts.audio = *saved.Audio
+	}
+	if saved.Visual != nil {
+		u.opts.visual = *saved.Visual
+	}
+	if saved.Facecam != nil {
+		u.opts.facecam = *saved.Facecam
+	}
+	if saved.VoiceIsolation != nil {
+		u.opts.voiceIsolation = *saved.VoiceIsolation
+	}
+	if saved.Judge != nil {
+		u.opts.judge = *saved.Judge
+	}
+	if saved.AudioTrack != nil && *saved.AudioTrack >= -1 {
+		u.opts.audioTrack = *saved.AudioTrack
+	}
+	if saved.FacecamROI != nil && saved.FacecamROI.W >= 0.02 && saved.FacecamROI.H >= 0.02 {
+		cp := *saved.FacecamROI
+		u.opts.facecamROI = &cp
+	}
+	if saved.Min >= 1 && saved.Min <= 900 {
+		u.opts.min = saved.Min
+	}
+	if saved.Max >= u.opts.min && saved.Max <= 900 {
+		u.opts.max = saved.Max
+	}
+	if saved.Limit >= 1 && saved.Limit <= 250 {
+		u.opts.limit = saved.Limit
+	}
+	if len(saved.ExportFormats) > 0 {
+		allowed := map[string]bool{"xml": true, "posts": true, "mp4": true, "csv": true, "json": true}
+		valid := make([]string, 0, len(saved.ExportFormats))
+		for _, f := range saved.ExportFormats {
+			if allowed[f] {
+				valid = append(valid, f)
+			}
+		}
+		if len(valid) > 0 {
+			u.exportFormats = valid
+		}
+	}
+	if saved.ExportVertical != nil {
+		u.exportVertical = *saved.ExportVertical
+	}
+}
+
+func (u *desk) saveUserOptions() {
+	if u.optsPrefs == "" {
+		return
+	}
+	o := u.opts
+	audioTrack := o.audioTrack
+	vertical := u.exportVertical
+	transcribe, detailedSpeech, audio, visual, facecam, voiceIso, judge := o.transcribe, o.detailedSpeech, o.audio, o.visual, o.facecam, o.voiceIsolation, o.judge
+	var roiCopy *FacecamROI
+	if o.facecamROI != nil {
+		cp := *o.facecamROI
+		roiCopy = &cp
+	}
+	saved := persistedUserOptions{
+		Preset:         o.preset,
+		OutputLang:     o.outputLang,
+		SpeechLang:     o.speechLang,
+		Transcribe:     &transcribe,
+		DetailedSpeech: &detailedSpeech,
+		Audio:          &audio,
+		Visual:         &visual,
+		Facecam:        &facecam,
+		VoiceIsolation: &voiceIso,
+		Judge:          &judge,
+		AudioTrack:     &audioTrack,
+		FacecamROI:     roiCopy,
+		Min:            o.min,
+		Max:            o.max,
+		Limit:          o.limit,
+		ExportFormats:  append([]string(nil), u.exportFormats...),
+		ExportVertical: &vertical,
+	}
+	b, err := json.MarshalIndent(saved, "", "  ")
+	if err != nil {
+		return
+	}
+	dir := filepath.Dir(u.optsPrefs)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return
+	}
+	f, err := os.CreateTemp(dir, ".user-options-*")
+	if err != nil {
+		return
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.Write(b); err != nil {
+		_ = f.Close()
+		return
+	}
+	if err := f.Close(); err != nil {
+		return
+	}
+	_ = os.Rename(f.Name(), u.optsPrefs)
 }
 
 type presetDef struct {
@@ -142,6 +299,17 @@ func (u *desk) analysisDialog(path string) {
 			_ = trackBox.SetCurrentIndex(selIdx)
 		}
 	}
+	probeCtx, probeCancel := context.WithCancel(context.Background())
+	closed := false
+	probeSeq := 0
+	var activeProbeCancel context.CancelFunc
+	defer func() {
+		closed = true
+		if activeProbeCancel != nil {
+			activeProbeCancel()
+		}
+		probeCancel()
+	}()
 	runProbe := func(videoPath string, openFacecam bool) {
 		clean := strings.Trim(strings.TrimSpace(videoPath), "\"")
 		info, err := os.Stat(clean)
@@ -151,6 +319,13 @@ func (u *desk) analysisDialog(path string) {
 			}
 			return
 		}
+		probeSeq++
+		seq := probeSeq
+		if activeProbeCancel != nil {
+			activeProbeCancel()
+		}
+		pctx, pcancel := context.WithCancel(probeCtx)
+		activeProbeCancel = pcancel
 		if probeBtn != nil {
 			probeBtn.SetEnabled(false)
 		}
@@ -158,8 +333,15 @@ func (u *desk) analysisDialog(path string) {
 			facecamBtn.SetEnabled(false)
 		}
 		go func() {
-			res, perr := probeVideoSync(clean, nil, true)
+			defer pcancel()
+			res, perr := probeVideoSync(pctx, clean, nil, true)
+			if pctx.Err() != nil {
+				return
+			}
 			d.Synchronize(func() {
+				if closed || seq != probeSeq {
+					return
+				}
 				if probeBtn != nil {
 					probeBtn.SetEnabled(true)
 				}
@@ -167,7 +349,7 @@ func (u *desk) analysisDialog(path string) {
 					facecamBtn.SetEnabled(true)
 				}
 				if perr != nil {
-					if openFacecam {
+					if openFacecam && !errors.Is(perr, context.Canceled) {
 						walk.MsgBox(d, title, perr.Error(), walk.MsgBoxIconWarning)
 					}
 					return
@@ -352,9 +534,12 @@ func (u *desk) analysisDialog(path string) {
 						walk.MsgBox(d, title, t("Selecione um sinal ou adicione o chat.", "Select a signal or add a chat file."), walk.MsgBoxIconWarning)
 						return
 					}
-					selectedTrack := -1
-					if idx := trackBox.CurrentIndex(); idx >= 0 && idx < len(trackIDs) {
-						selectedTrack = trackIDs[idx]
+					selectedTrack := u.opts.audioTrack
+					if hasProbe {
+						selectedTrack = -1
+						if idx := trackBox.CurrentIndex(); idx >= 0 && idx < len(trackIDs) {
+							selectedTrack = trackIDs[idx]
+						}
 					}
 					selectedPreset := editPresets[0].id
 					if idx := presetBox.CurrentIndex(); idx >= 0 && idx < len(editPresets) {
@@ -391,6 +576,7 @@ func (u *desk) analysisDialog(path string) {
 						limit:          int(count.Value()),
 					}
 					u.source, u.chat = path, strings.TrimSpace(chat.Text())
+					u.saveUserOptions()
 					d.Accept()
 				}},
 			}},
@@ -400,6 +586,13 @@ func (u *desk) analysisDialog(path string) {
 		u.error(err)
 		return
 	}
+	d.Closing().Attach(func(*bool, walk.CloseReason) {
+		closed = true
+		if activeProbeCancel != nil {
+			activeProbeCancel()
+		}
+		probeCancel()
+	})
 	d.Starting().Attach(func() {
 		if strings.TrimSpace(path) != "" {
 			runProbe(path, false)
@@ -458,16 +651,24 @@ func (u *desk) exportDialog() {
 		u.t("Planilha de cortes (com categorias e posts)  ·  CSV", "Clip spreadsheet (with categories & posts)  ·  CSV"),
 		u.t("Dados dos cortes (com categorias e posts)  ·  JSON", "Clip data (with categories & posts)  ·  JSON"),
 	}
+	defaultChecked := map[string]bool{}
+	for _, f := range u.exportFormats {
+		defaultChecked[f] = true
+	}
+	if len(defaultChecked) == 0 {
+		defaultChecked["xml"] = true
+	}
 	children := []Widget{Label{Text: u.t("Exportar cortes aprovados", "Export approved clips"), Font: font(14, true)}}
 	for i, label := range labels {
-		children = append(children, CheckBox{AssignTo: &checks[i], Text: label, Checked: i == 0})
+		children = append(children, CheckBox{AssignTo: &checks[i], Text: label, Checked: defaultChecked[formats[i]]})
 	}
 	children = append(children, PushButton{Text: u.t("Editar texto do corte selecionado…", "Edit selected clip’s post…"), OnClicked: func() { d.Cancel(); u.showEditor(true) }})
 	var selected []string
-	portrait := false
-	children = append(children, CheckBox{AssignTo: &vertical, Text: u.t("Sequência do Premiere em 1080 × 1920", "1080 × 1920 Premiere sequence")},
+	portrait := u.exportVertical
+	children = append(children, CheckBox{AssignTo: &vertical, Checked: u.exportVertical, Text: u.t("Sequência do Premiere em 1080 × 1920", "1080 × 1920 Premiere sequence")},
 		Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{HSpacer{}, PushButton{AssignTo: &cancel, Text: u.t("Cancelar", "Cancel"), OnClicked: func() { d.Cancel() }},
 			PushButton{AssignTo: &ok, Text: u.t("Exportar", "Export"), OnClicked: func() {
+				selected = selected[:0]
 				for i, c := range checks {
 					if c.Checked() {
 						selected = append(selected, formats[i])
@@ -484,6 +685,9 @@ func (u *desk) exportDialog() {
 	if err != nil {
 		u.error(err)
 	} else if choice == walk.DlgCmdOK {
+		u.exportFormats = append([]string(nil), selected...)
+		u.exportVertical = portrait
+		u.saveUserOptions()
 		u.operate(map[string]any{"action": "export", "formats": selected, "vertical": portrait})
 	}
 }
@@ -511,12 +715,25 @@ func (u *desk) stage(s string) string {
 }
 
 func (u *desk) stopOperation() {
-	if err := os.WriteFile(u.cancelPath, nil, 0600); err != nil {
-		u.error(err)
-		return
+	if u.cancelPath != "" {
+		_ = os.WriteFile(u.cancelPath, nil, 0600)
 	}
 	u.stop.SetEnabled(false)
 	u.status.SetText(u.t("Parando…", "Stopping…"))
+	if u.stopTimer != nil {
+		u.stopTimer.Stop()
+		u.stopTimer = nil
+	}
+	cancel := u.cancelTask
+	if cancel != nil {
+		delay := 1500 * time.Millisecond
+		if u.activeAction == "preview" {
+			delay = 300 * time.Millisecond
+		}
+		u.stopTimer = time.AfterFunc(delay, func() {
+			cancel()
+		})
+	}
 }
 
 func (u *desk) operate(req map[string]any) {
@@ -530,12 +747,14 @@ func (u *desk) operate(req map[string]any) {
 	}
 	u.cancelPath = filepath.Join(tmp, "cancel")
 	req["project"], req["run"], req["cancel"] = u.project.Project, u.project.Run, u.cancelPath
+	action, _ := req["action"].(string)
 	var activeClip Clip
 	if c := u.clip(); c != nil {
 		activeClip = *c
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	u.cancelTask = cancel
+	u.activeAction = action
 	u.busy = true
 	u.controls()
 	u.stop.SetEnabled(true)
@@ -557,12 +776,23 @@ func (u *desk) operate(req map[string]any) {
 			})
 		})
 		var project Review
-		reload := err == nil && (req["action"] == "edit" || req["action"] == "analyze")
+		reload := err == nil && (action == "edit" || action == "analyze" || action == "bulk_status")
 		if reload {
 			project, err = lastReview()
 		}
 		u.mw.Synchronize(func() {
+			if u.stopTimer != nil {
+				u.stopTimer.Stop()
+				u.stopTimer = nil
+			}
+			u.cancelTask = nil
+			u.activeAction = ""
 			u.busy = false
+			advance := u.advanceAfterEdit
+			focusQueue := u.advanceFocusQueue
+			prevIdx := u.index
+			u.advanceAfterEdit = false
+			u.advanceFocusQueue = false
 			u.controls()
 			if err != nil {
 				if errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "Cancelado") {
@@ -574,22 +804,33 @@ func (u *desk) operate(req map[string]any) {
 				return
 			}
 			if reload {
-				if req["action"] == "analyze" {
+				u.project = project
+				if action == "analyze" {
+					u.populating = true
 					u.index = 0
 					u.filterCat = "all"
+					u.filterStatus = "all"
 					if u.catFilter != nil {
 						_ = u.catFilter.SetCurrentIndex(0)
 					}
+					if u.statusFilter != nil {
+						_ = u.statusFilter.SetCurrentIndex(0)
+					}
+					u.populating = false
+				} else if action == "edit" && advance {
+					u.index = u.nextPendingVisibleIndex(prevIdx)
 				}
-				u.project = project
 				u.populate()
-				if req["action"] == "analyze" && project.Meta.AIUnavailable {
+				if focusQueue && u.queue != nil {
+					_ = u.queue.SetFocus()
+				}
+				if action == "analyze" && project.Meta.AIUnavailable {
 					u.status.SetText(u.t("IA indisponível. Os cortes estão prontos com a análise local.", "AI unavailable. Your clips are ready using local analysis."))
 				}
 				return
 			}
 			u.status.SetText(u.t("Concluído.", "Completed."))
-			if req["action"] == "preview" {
+			if action == "preview" {
 				var prevRes PreviewResult
 				if jerr := json.Unmarshal([]byte(result), &prevRes); jerr != nil || prevRes.Path == "" {
 					prevRes = PreviewResult{Path: result, PreviewStart: activeClip.Start, PreviewEnd: activeClip.End}

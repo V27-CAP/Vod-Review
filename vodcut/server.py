@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import copy
-import socket
-import urllib.request
 import logging
 import os
+import re
+import socket
 import subprocess
 import sys
 import threading
+import urllib.request
 import webbrowser
 from pathlib import Path
 from typing import Literal
@@ -19,12 +20,13 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .core import CACHE, ROOT, apply_preset, config, identity, key, read, save
+from .core import CACHE, PRESETS, ROOT, apply_preset, config, identity, key, read, save
 from .detector import detect
+from .media import ffmpeg, probe, select_audio_track
 from .transcript import snippet
-from .media import ffmpeg
 
 WEB = Path(__file__).parent / "web"
+_SPEECH_LANG_RE = re.compile(r"^(?:auto|[a-z]{2,3})$")
 
 
 class Analyze(BaseModel):
@@ -32,18 +34,24 @@ class Analyze(BaseModel):
     chat: str = ""
     preset: Literal["short_clips", "funny_moments", "best_moments"] = "short_clips"
     output_language: Literal["en", "pt"] = "en"
+    speech_language: str = "auto"
+    fast_transcription: bool = False
     transcription: bool = True
     audio: bool = True
     visual: bool = False
     facecam: bool = False
     facecam_roi: dict | None = None
-    audio_track: int = -1
+    audio_track: int = Field(default=-1, ge=-1)
     voice_isolation: bool = True
     judge: bool = False
     ai: dict | None = None
     top_n: int | None = Field(default=None, ge=1, le=250)
     min_seconds: int | None = Field(default=None, ge=1, le=900)
     max_seconds: int | None = Field(default=None, ge=1, le=900)
+
+
+class ProbeRequest(BaseModel):
+    path: str
 
 
 class Edit(BaseModel):
@@ -66,21 +74,79 @@ class Export(BaseModel):
     vertical: bool = False
 
 
+def _clean_path_str(raw: str) -> str:
+    return (raw or "").strip().strip('"').strip()
+
+
+def _coerce_bool(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    if isinstance(value, (int, float)):
+        return bool(value)
+    raise ValueError("Invalid boolean value")
+
+
+def _safe_review_path(cache_root: Path, ref: dict) -> Path:
+    if not isinstance(ref, dict):
+        raise ValueError("Invalid project reference")
+    proj = ref.get("project")
+    run = ref.get("run")
+    if not isinstance(proj, str) or not isinstance(run, str) or not proj or not run:
+        raise ValueError("Invalid project reference")
+    if (
+        any(ch in proj or ch in run for ch in ("/", "\\", "\x00"))
+        or proj in {".", ".."}
+        or run in {".", ".."}
+    ):
+        raise ValueError("Invalid project reference")
+    base = cache_root.resolve()
+    candidate = (base / proj / f"review-{run}.json").resolve()
+    if not candidate.is_relative_to(base) or candidate.parent.parent != base:
+        raise ValueError("Review path escapes cache directory")
+    return candidate
+
+
 class Desk:
     def __init__(self, cfg_path: Path):
         self.cfg_path = cfg_path
         self.lock = threading.RLock()
+        self._media_locks_guard = threading.Lock()
+        self._media_locks: dict[str, threading.Lock] = {}
         self.project = None
         self.job = {"busy": False, "steps": {}, "error": "", "result": ""}
         self.cancelled = False
         self.current = CACHE / "last.json"
         if self.current.exists():
-            p = read(self.current)
-            self.project = read(self.file(p)) if self.file(p).exists() else None
+            try:
+                p = read(self.current)
+                review_file = self.file(p)
+                if review_file.is_file():
+                    loaded = read(review_file)
+                    if (
+                        isinstance(loaded, dict)
+                        and isinstance(loaded.get("project"), str)
+                        and isinstance(loaded.get("run"), str)
+                        and isinstance(loaded.get("clips"), list)
+                        and isinstance(loaded.get("meta"), dict)
+                    ):
+                        self.project = loaded
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                logging.getLogger("vodcut").warning("Ignoring invalid cached project state: %s", exc)
+                self.project = None
 
     @staticmethod
     def file(p: dict) -> Path:
-        return CACHE / p["project"] / f"review-{p['run']}.json"
+        return _safe_review_path(CACHE, p)
+
+    def media_lock(self, key_str: str) -> threading.Lock:
+        with self._media_locks_guard:
+            lock = self._media_locks.get(key_str)
+            if lock is None:
+                lock = threading.Lock()
+                self._media_locks[key_str] = lock
+            return lock
 
     def persist(self) -> None:
         save(self.file(self.project), self.project)
@@ -114,10 +180,27 @@ class Desk:
                 logging.getLogger("vodcut").info("Starting %s", stage)
             self.job["steps"][stage] = part
 
-    def analyze(self, form: Analyze) -> None:
+    def build_analyze_config(self, form: Analyze) -> tuple[Path, Path | None, dict]:
+        video_str = _clean_path_str(form.path)
+        if not video_str:
+            raise HTTPException(422, "Video file path is required")
+        chat_str = _clean_path_str(form.chat)
+        if not any((form.audio, form.transcription, form.visual, form.facecam, bool(chat_str))):
+            raise HTTPException(
+                422,
+                "Enable at least one detection signal or provide a chat log / Ative ao menos um sinal ou informe o chat",
+            )
+        speech_lang = (form.speech_language or "auto").strip().lower()
+        if not _SPEECH_LANG_RE.match(speech_lang):
+            raise HTTPException(422, "Invalid speech language")
+
         cfg = config(self.cfg_path)
         apply_preset(cfg, form.preset)
         cfg["analysis"]["output_language"] = form.output_language
+        cfg["analysis"]["language"] = speech_lang
+        cfg["analysis"]["fast_transcription"] = bool(form.fast_transcription)
+        if form.fast_transcription:
+            cfg["analysis"]["beam_size"] = 1
         cfg["analysis"].update(
             {
                 k: getattr(form, k)
@@ -133,19 +216,47 @@ class Desk:
                 )
             }
         )
-        if form.ai:
-            for k in ("provider", "endpoint", "model", "api_key", "vision"):
+        if form.ai is not None:
+            if not isinstance(form.ai, dict):
+                raise HTTPException(422, "Invalid AI settings")
+            for k in ("provider", "endpoint", "model", "api_key"):
                 if k in form.ai and form.ai[k] is not None:
-                    cfg["judge"][k] = form.ai[k]
+                    val = form.ai[k]
+                    if isinstance(val, (dict, list)):
+                        raise HTTPException(422, f"Invalid AI setting: {k}")
+                    text = str(val).strip()
+                    if k == "provider":
+                        if text:
+                            cfg["judge"][k] = text.lower()
+                    elif k == "api_key":
+                        if text:
+                            cfg["judge"][k] = text
+                    else:
+                        if text:
+                            cfg["judge"][k] = text
+            if "vision" in form.ai and form.ai["vision"] is not None:
+                try:
+                    cfg["judge"]["vision"] = _coerce_bool(form.ai["vision"])
+                except ValueError:
+                    raise HTTPException(422, "Invalid AI setting: vision")
         for k in ("top_n", "min_seconds", "max_seconds"):
             val = getattr(form, k)
             if val is not None:
                 cfg["clips"][k] = val
-        p = detect(Path(form.path), cfg, Path(form.chat) if form.chat else None, self.progress)
+        if cfg["clips"]["min_seconds"] > cfg["clips"]["max_seconds"]:
+            raise HTTPException(422, "Invalid clip duration")
+        return Path(video_str), Path(chat_str) if chat_str else None, cfg
+
+    def analyze(self, form: Analyze, prepared: tuple[Path, Path | None, dict] | None = None) -> None:
+        video_path, chat_path, cfg = prepared if prepared is not None else self.build_analyze_config(form)
+        p = detect(video_path, cfg, chat_path, self.progress)
         with self.lock:
             old = self.file(p)
             if old.exists():
-                edits = {c["id"]: c for c in read(old)["clips"]}
+                try:
+                    edits = {c["id"]: c for c in read(old)["clips"]}
+                except (OSError, ValueError, KeyError, TypeError):
+                    edits = {}
                 for c in p["clips"]:
                     previous = edits.get(c["id"])
                     if previous:
@@ -198,7 +309,37 @@ def create_app(cfg_path: Path = ROOT / "config.toml") -> FastAPI:
         with desk.lock:
             p = {k: v for k, v in desk.project.items() if k != "segments"} if desk.project else None
             cfg = config(cfg_path)
-            return copy.deepcopy(dict(job=desk.job, project=p, defaults=cfg["analysis"] | cfg["clips"]))
+            judge_defaults = {
+                k: v for k, v in cfg.get("judge", {}).items() if k != "api_key"
+            }
+            presets_summary = {
+                name: {
+                    "top_n": spec["clips"]["top_n"],
+                    "min_seconds": spec["clips"]["min_seconds"],
+                    "max_seconds": spec["clips"]["max_seconds"],
+                }
+                for name, spec in PRESETS.items()
+            }
+            return copy.deepcopy(
+                dict(
+                    job=desk.job,
+                    project=p,
+                    defaults=cfg["analysis"] | cfg["clips"],
+                    judge=judge_defaults,
+                    presets=presets_summary,
+                )
+            )
+
+    @app.post("/api/probe")
+    def probe_video(form: ProbeRequest):
+        raw = _clean_path_str(form.path)
+        if not raw:
+            raise HTTPException(422, "Video file path is required")
+        try:
+            meta = probe(Path(raw), CACHE)
+        except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+            raise HTTPException(400, str(exc) or "Could not probe video file")
+        return dict(meta)
 
     @app.post("/api/pick/{kind}")
     def pick(kind: Literal["video", "chat"]):
@@ -220,15 +361,22 @@ def create_app(cfg_path: Path = ROOT / "config.toml") -> FastAPI:
 
     @app.post("/api/analyze")
     def analyze(form: Analyze):
-        if form.min_seconds is not None and form.max_seconds is not None and form.max_seconds < form.min_seconds:
-            raise HTTPException(422, "Invalid clip duration")
-        desk.begin(lambda: desk.analyze(form))
+        prepared = desk.build_analyze_config(form)
+        desk.begin(lambda: desk.analyze(form, prepared))
         return {"started": True}
 
     @app.post("/api/cancel")
     def cancel():
         with desk.lock:
             desk.cancelled = True
+        return {"ok": True}
+
+    @app.post("/api/notice-dismiss")
+    def notice_dismiss():
+        with desk.lock:
+            if not desk.job["busy"]:
+                desk.job["error"] = ""
+                desk.job["result"] = ""
         return {"ok": True}
 
     @app.post("/api/clip/{cid}")
@@ -265,7 +413,9 @@ def create_app(cfg_path: Path = ROOT / "config.toml") -> FastAPI:
                 updates["description"] = form.description.strip()
             if form.hashtags is not None:
                 updates["hashtags"] = normalize_hashtags(
-                    form.hashtags, updates.get("category", c.get("category", "funny"))
+                    form.hashtags,
+                    updates.get("category", c.get("category", "funny")),
+                    lang=p["meta"].get("output_language", "pt"),
                 )
             c.update(updates)
             desk.persist()
@@ -278,43 +428,64 @@ def create_app(cfg_path: Path = ROOT / "config.toml") -> FastAPI:
             if p["project"] != pid:
                 raise HTTPException(404, "Inactive project")
             c = dict(desk.clip(cid))
-            meta = p["meta"]
-        root = CACHE / pid
+            meta = dict(p["meta"])
+        root = (CACHE / pid).resolve()
+        if not root.is_relative_to(CACHE.resolve()):
+            raise HTTPException(404, "Inactive project")
         if kind == "thumb":
-            return FileResponse(root / "thumbs" / c["thumbnail"])
-        target = root / "previews" / (key(c["start"], c["end"]) + ".mp4")
+            thumb = (root / "thumbs" / c["thumbnail"]).resolve()
+            if not thumb.is_relative_to(root) or not thumb.is_file():
+                raise HTTPException(404, "Thumbnail not found")
+            return FileResponse(thumb)
+        selected_track = int(meta.get("selected_audio_track", -1))
+        audio_map = "0:a:0?"
+        if meta.get("audio") or meta.get("audio_tracks"):
+            mapped, _, _ = select_audio_track(meta, selected_track)
+            audio_map = f"{mapped}?"
+        cache_key = (
+            key(c["start"], c["end"])
+            if selected_track < 0
+            else key(c["start"], c["end"], audio_map)
+        )
+        target = root / "previews" / (cache_key + ".mp4")
         if not target.exists():
-            if identity(Path(meta["path"])) != pid:
-                raise HTTPException(409, "Source changed. Analyze the VOD again.")
-            ffmpeg(
-                [
-                    "-ss",
-                    c["start"],
-                    "-i",
-                    meta["path"],
-                    "-t",
-                    c["end"] - c["start"],
-                    "-map",
-                    f"0:{meta['video_index']}",
-                    "-map",
-                    "0:a:0?",
-                    "-vf",
-                    "scale=-2:min(720\\,trunc(ih/2)*2)",
-                    "-c:v",
-                    "libx264",
-                    "-preset",
-                    "ultrafast",
-                    "-pix_fmt",
-                    "yuv420p",
-                    "-c:a",
-                    "aac",
-                    "-aac_coder",
-                    "fast",
-                    "-movflags",
-                    "+faststart",
-                ],
-                target,
-            )
+            with desk.media_lock(str(target)):
+                if not target.exists():
+                    try:
+                        current_id = identity(Path(meta["path"]))
+                    except (FileNotFoundError, OSError):
+                        raise HTTPException(409, "Source video not found")
+                    if current_id != pid:
+                        raise HTTPException(409, "Source changed. Analyze the VOD again.")
+                    ffmpeg(
+                        [
+                            "-ss",
+                            c["start"],
+                            "-i",
+                            meta["path"],
+                            "-t",
+                            c["end"] - c["start"],
+                            "-map",
+                            f"0:{meta['video_index']}",
+                            "-map",
+                            audio_map,
+                            "-vf",
+                            "scale=-2:min(720\\,trunc(ih/2)*2)",
+                            "-c:v",
+                            "libx264",
+                            "-preset",
+                            "ultrafast",
+                            "-pix_fmt",
+                            "yuv420p",
+                            "-c:a",
+                            "aac",
+                            "-aac_coder",
+                            "fast",
+                            "-movflags",
+                            "+faststart",
+                        ],
+                        target,
+                    )
         return FileResponse(target, media_type="video/mp4")
 
     @app.post("/api/export")
@@ -338,7 +509,8 @@ def create_app(cfg_path: Path = ROOT / "config.toml") -> FastAPI:
 
     @app.post("/api/open-export")
     def open_export():
-        path = desk.job["result"]
+        with desk.lock:
+            path = desk.job["result"]
         if not path or not Path(path).is_dir():
             raise HTTPException(404, "No export")
         if sys.platform == "win32":
@@ -363,7 +535,8 @@ def serve(path: Path) -> None:
             listener.bind(("127.0.0.1", port))
         except OSError as bind_error:
             try:
-                with urllib.request.urlopen(url + "/api/product", timeout=2) as response:
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                with opener.open(url + "/api/product", timeout=2) as response:
                     running = json.load(response).get("product") == "VODCut Studio"
             except (OSError, ValueError):
                 running = False

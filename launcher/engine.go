@@ -142,7 +142,7 @@ func runWorker(ctx context.Context, request map[string]any, progress func(string
 	}
 
 	cmd := interpreter(dir, "-u", "-c", worker)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NEW_CONSOLE}
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
 	cmd.Stdin = bytes.NewReader(input)
 	var diagnostic bytes.Buffer
 	cmd.Stderr = &diagnostic
@@ -161,6 +161,9 @@ func runWorker(ctx context.Context, request map[string]any, progress func(string
 	if err != nil {
 		cmd.Process.Kill()
 		cmd.Wait()
+		if diag := strings.TrimSpace(diagnostic.String()); diag != "" {
+			return "", fmt.Errorf("%w\n%s", err, diag)
+		}
 		return "", err
 	}
 	exited := make(chan struct{})
@@ -175,7 +178,7 @@ func runWorker(ctx context.Context, request map[string]any, progress func(string
 	}()
 	scan := bufio.NewScanner(stdout)
 	scan.Buffer(make([]byte, 64*1024), 4*1024*1024)
-	var result, problem string
+	var result, problem, parseProblem string
 	var complete bool
 	for scan.Scan() {
 		var msg struct {
@@ -184,7 +187,9 @@ func runWorker(ctx context.Context, request map[string]any, progress func(string
 			Percent      int
 		}
 		if err = json.Unmarshal(scan.Bytes(), &msg); err != nil {
-			problem = err.Error()
+			if parseProblem == "" {
+				parseProblem = err.Error()
+			}
 			continue
 		}
 		if msg.Error != "" {
@@ -212,6 +217,9 @@ func runWorker(ctx context.Context, request map[string]any, progress func(string
 		return "", fmt.Errorf("%v\n%s", waitErr, strings.TrimSpace(diagnostic.String()))
 	}
 	if !complete {
+		if parseProblem != "" {
+			return "", errors.New(parseProblem)
+		}
 		return "", errors.New("O processamento terminou sem resposta.")
 	}
 	return result, nil

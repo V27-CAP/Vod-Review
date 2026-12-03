@@ -30,17 +30,50 @@ def player_archive(stream, runtime_start, ffmpeg):
         return io.BytesIO(stream.read(runtime_start - start))
     packed = io.BytesIO()
     with zipfile.ZipFile(ffmpeg) as src, zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as out:
-        player = next(name for name in src.namelist() if name.endswith("/bin/ffplay.exe"))
+        player = next(
+            (
+                name
+                for name in src.namelist()
+                if not name.endswith("/")
+                and (name == "bin/ffplay.exe" or name == "ffplay.exe" or name.endswith("/bin/ffplay.exe"))
+            ),
+            None,
+        )
+        if player is None:
+            raise ValueError("Missing ffplay.exe in FFmpeg archive")
         with src.open(player) as data, out.open("ffplay.exe", "w") as dest:
             shutil.copyfileobj(data, dest, 1024 * 1024)
     return packed
+
+
+def rewrite_packaged_config(cfg_text: str) -> str:
+    """Rewrite [analysis].model = "base" to "../models/base" without affecting other sections."""
+    in_analysis = False
+    section_re = re.compile(r"^\s*\[([^\]]+)\]\s*(?:#.*)?$")
+    model_re = re.compile(r'^(\s*model\s*=\s*)"base"(\s*(?:#.*)?)$')
+    out_lines = []
+    for line in cfg_text.splitlines(keepends=True):
+        stripped = line.rstrip("\r\n")
+        ending = line[len(stripped) :]
+        sec_match = section_re.match(stripped)
+        if sec_match:
+            in_analysis = sec_match.group(1).strip() == "analysis"
+            out_lines.append(line)
+            continue
+        if in_analysis:
+            m = model_re.match(stripped)
+            if m:
+                out_lines.append(f'{m.group(1)}"../models/base"{m.group(2)}{ending}')
+                continue
+        out_lines.append(line)
+    return "".join(out_lines)
 
 
 def collect_app_files(repo: Path):
     """Return (arcname, bytes) pairs for all repo files placed under app/ in the runtime ZIP."""
     items = []
     items.append(("app/licenses/OpenSans-LICENSE.txt", (repo / "launcher/fonts/OpenSans-LICENSE.txt").read_bytes()))
-    for name in ("PLAN.md", "README.md", "requirements.txt"):
+    for name in ("README.md", "requirements.txt"):
         p = repo / name
         if p.is_file():
             items.append((f"app/{name}", p.read_bytes()))
@@ -48,9 +81,9 @@ def collect_app_files(repo: Path):
     if cfg_path.is_file():
         cfg_text = cfg_path.read_text(encoding="utf-8")
         # Portable runtime ships the offline Whisper base model at ../models/base relative to app/.
-        cfg_text = re.sub(r'^model\s*=\s*"base"\s*$', 'model = "../models/base"', cfg_text, flags=re.MULTILINE)
+        cfg_text = rewrite_packaged_config(cfg_text)
         items.append(("app/config.toml", cfg_text.encode("utf-8")))
-    for folder in ("vodcut", "tests", "examples"):
+    for folder in ("vodcut",):
         base = repo / folder
         if not base.is_dir():
             continue
@@ -75,7 +108,7 @@ def build_runtime_zip(source_stream, runtime_start: int, dest_zip: Path, sync_ap
         dest_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6
     ) as dst:
         for info in src.infolist():
-            if info.filename.startswith("app/"):
+            if info.is_dir() or info.filename.startswith("app/"):
                 continue
             with src.open(info, "r") as entry_in:
                 dst.writestr(info, entry_in.read())

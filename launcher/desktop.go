@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/lxn/walk"
 	. "github.com/lxn/walk/declarative"
@@ -32,10 +33,21 @@ var clipCategories = []categoryDef{
 	{id: "story", pt: "História marcante", en: "Memorable story"},
 }
 
+type statusFilterDef struct {
+	id, pt, en string
+}
+
+var statusFilters = []statusFilterDef{
+	{id: "all", pt: "Todos os status", en: "All statuses"},
+	{id: "pending", pt: "Pendentes", en: "Pending"},
+	{id: "approved", pt: "Aprovados", en: "Approved"},
+	{id: "rejected", pt: "Rejeitados", en: "Rejected"},
+}
+
 type settings struct{ Theme, Lang string }
 
 type desk struct {
-	building              bool
+	building, populating  bool
 	cutFields, postFields *walk.Composite
 	switchPage            *walk.PushButton
 	editorTitle           *walk.Label
@@ -48,32 +60,39 @@ type desk struct {
 	welcome, reviewArea *walk.Composite
 	welcomeLoad         *walk.PushButton
 	settings
-	prefs, aiPrefs                         string
+	prefs, aiPrefs, optsPrefs              string
 	ai                                     AISettings
 	project                                Review
 	mw                                     *walk.MainWindow
-	catFilter, clipCategory                *walk.ComboBox
-	filterCat                              string
+	catFilter, statusFilter, clipCategory  *walk.ComboBox
+	filterCat, filterStatus                string
 	visible                                []int
 	queue                                  *walk.ListBox
-	file, status, reason, queueTitle       *walk.Label
+	file, status, reason                   *walk.Label
+	queueTitle, queueSummary               *walk.Label
 	image                                  *walk.ImageView
 	bitmap                                 walk.Image
 	name, contextNote, hashtags            *walk.LineEdit
 	start, end                             *walk.NumberEdit
 	description, words                     *walk.TextEdit
-	load, preview, copyPostBtn             *walk.PushButton
+	load, prefsBtn, preview, copyPostBtn   *walk.PushButton
 	approve, reject, save, export, stop    *walk.PushButton
+	approveAllBtn, rejectAllBtn            *walk.PushButton
 	progress                               *walk.ProgressBar
 	source, chat                           string
 	index                                  int
 	settingsChanged, busy, restoring       bool
 	cancelTask                             context.CancelFunc
-	cancelPath                             string
+	cancelPath, activeAction               string
+	stopTimer                              *time.Timer
 	opts                                   options
+	exportFormats                          []string
+	exportVertical                         bool
+	hasDraft                               bool
 	draftName, draftCategory, draftContext string
 	draftDescription, draftHashtags        string
 	draftStart, draftEnd                   float64
+	advanceAfterEdit, advanceFocusQueue    bool
 }
 
 func message(s string) { walk.MsgBox(nil, title, s, walk.MsgBoxIconError) }
@@ -120,6 +139,39 @@ func clipHasCategory(c Clip, cat string) bool {
 	return false
 }
 
+func clipHasStatus(c Clip, status string) bool {
+	if status == "" || status == "all" {
+		return true
+	}
+	s := c.Status
+	if s == "" {
+		s = "pending"
+	}
+	return s == status
+}
+
+func formatClipDuration(sec float64) string {
+	n := int(math.Round(sec))
+	if n < 0 {
+		n = 0
+	}
+	if n < 60 {
+		return fmt.Sprintf("%ds", n)
+	}
+	return fmt.Sprintf("%dm%02ds", n/60, n%60)
+}
+
+func formatTotalDuration(sec float64) string {
+	n := int(math.Round(sec))
+	if n < 0 {
+		n = 0
+	}
+	if n >= 3600 {
+		return fmt.Sprintf("%02d:%02d:%02d", n/3600, (n/60)%60, n%60)
+	}
+	return fmt.Sprintf("%02d:%02d", n/60, n%60)
+}
+
 func desktop() error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -146,14 +198,18 @@ func desktop() error {
 	loadStudioFonts()
 	aiPrefsPath := filepath.Join(base, "VODCutStudio", "ai_settings.json")
 	u := desk{
-		prefs:     filepath.Join(base, "VODCutStudio", "appearance.json"),
-		aiPrefs:   aiPrefsPath,
-		ai:        loadAISettings(aiPrefsPath),
-		settings:  settings{"red", "en"},
-		filterCat: "all",
+		prefs:         filepath.Join(base, "VODCutStudio", "appearance.json"),
+		aiPrefs:       aiPrefsPath,
+		optsPrefs:     filepath.Join(base, "VODCutStudio", "user_options.json"),
+		ai:            loadAISettings(aiPrefsPath),
+		settings:      settings{"red", "en"},
+		filterCat:     "all",
+		filterStatus:  "all",
+		exportFormats: []string{"xml"},
 		opts: options{
 			preset:         "funny_moments",
 			outputLang:     "en",
+			speechLang:     "auto",
 			transcribe:     true,
 			audio:          true,
 			voiceIsolation: true,
@@ -166,6 +222,7 @@ func desktop() error {
 	if b, err := os.ReadFile(u.prefs); err == nil {
 		_ = json.Unmarshal(b, &u.settings)
 	}
+	u.loadUserOptions()
 	first := true
 	for {
 		u.settingsChanged = false
@@ -173,8 +230,7 @@ func desktop() error {
 			return err
 		}
 		u.populate()
-		u.showEditor(u.postOpen)
-		if u.draftName != "" {
+		if u.hasDraft {
 			u.name.SetText(u.draftName)
 			_ = u.start.SetValue(u.draftStart)
 			_ = u.end.SetValue(u.draftEnd)
@@ -182,8 +238,9 @@ func desktop() error {
 			u.contextNote.SetText(u.draftContext)
 			u.description.SetText(u.draftDescription)
 			u.hashtags.SetText(u.draftHashtags)
-			u.draftName = ""
+			u.hasDraft = false
 		}
+		u.showEditor(u.postOpen)
 		if first {
 			first = false
 			u.restoring = true
@@ -196,7 +253,7 @@ func desktop() error {
 						u.restoring = false
 						u.project = p
 						u.source = p.Meta.Path
-						if p.Meta.Facecam != nil {
+						if p.Meta.Facecam != nil && u.opts.facecamROI == nil {
 							cp := *p.Meta.Facecam
 							u.opts.facecamROI = &cp
 						}
@@ -214,7 +271,9 @@ func desktop() error {
 					*cancel = true
 					return
 				}
-				u.cancelTask()
+				if u.cancelTask != nil {
+					u.cancelTask()
+				}
 			}
 			u.stopPreview()
 		})
@@ -237,6 +296,7 @@ func (u *desk) appearance(theme, lang string) {
 	if theme == u.Theme && lang == u.Lang {
 		return
 	}
+	u.hasDraft = true
 	u.draftName = u.name.Text()
 	u.draftStart = u.start.Value()
 	u.draftEnd = u.end.Value()
@@ -272,6 +332,14 @@ func (u *desk) build() error {
 			filterIdx = i + 1
 		}
 	}
+	statusLabels := make([]string, len(statusFilters))
+	statusIdx := 0
+	for i, sf := range statusFilters {
+		statusLabels[i] = t(sf.pt, sf.en)
+		if u.filterStatus == sf.id {
+			statusIdx = i
+		}
+	}
 	caption := func(s string) Label { return Label{Text: s, TextColor: muted, NoPrefix: true, Font: font(10, true)} }
 	field := func(label string, input Widget, weight int) Composite {
 		return Composite{StretchFactor: weight, Layout: VBox{MarginsZero: true, Spacing: 3}, Children: []Widget{caption(label), input}}
@@ -279,6 +347,7 @@ func (u *desk) build() error {
 	view := MainWindow{
 		AssignTo: &u.mw, Title: title, Font: font(11, false), Size: Size{Width: 1140, Height: 760}, MinSize: Size{Width: 840, Height: 600},
 		Background: solid(body), Layout: VBox{Alignment: AlignHNearVNear, MarginsZero: true, SpacingZero: true},
+		OnKeyDown: u.handleReviewKey,
 		OnDropFiles: func(paths []string) {
 			if len(paths) > 0 && !u.busy && !u.restoring {
 				u.analysisDialog(paths[0])
@@ -289,20 +358,21 @@ func (u *desk) build() error {
 				brandMark(p), Label{Text: title, Font: font(17, true), TextColor: ink},
 				Label{AssignTo: &u.file, Font: font(10, false), TextColor: muted, StretchFactor: 1, EllipsisMode: EllipsisEnd, NoPrefix: true}, HSpacer{},
 				PushButton{AssignTo: &u.load, Text: t("Trocar vídeo…", "Change video…"), OnClicked: u.pickVideo},
-				PushButton{Text: t("Preferências", "Preferences"), OnClicked: u.preferences},
+				PushButton{AssignTo: &u.prefsBtn, Text: t("Preferências", "Preferences"), OnClicked: u.preferences},
 			}},
 			Composite{StretchFactor: 50, Background: solid(body), Layout: VBox{Alignment: AlignHNearVNear, Margins: Margins{20, 16, 20, 12}, Spacing: 10}, Children: []Widget{
 				u.welcomePanel(),
 				Composite{AssignTo: &u.reviewArea, StretchFactor: 30, Visible: false, Layout: HBox{MarginsZero: true, Spacing: 16}, Children: []Widget{
-					Composite{StretchFactor: 2, Background: solid(panel), Layout: VBox{Margins: Margins{16, 16, 16, 16}, Spacing: 12}, Children: []Widget{
-						Label{AssignTo: &u.queueTitle, Font: font(15, true), TextColor: ink},
-						Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
+					Composite{StretchFactor: 2, Background: solid(panel), Layout: VBox{Margins: Margins{16, 16, 16, 16}, Spacing: 10}, Children: []Widget{
+						Label{AssignTo: &u.queueTitle, Font: font(15, true), TextColor: ink, EllipsisMode: EllipsisEnd, NoPrefix: true},
+						Label{AssignTo: &u.queueSummary, Font: font(9, true), TextColor: muted, EllipsisMode: EllipsisEnd, NoPrefix: true},
+						Composite{Layout: HBox{MarginsZero: true, Spacing: 6}, Children: []Widget{
 							ComboBox{ToolTipText: t("Filtrar destaques por categoria", "Filter highlights by category"),
 								AssignTo:     &u.catFilter,
 								Model:        filterLabels,
 								CurrentIndex: filterIdx,
 								OnCurrentIndexChanged: func() {
-									if u.building {
+									if u.building || u.populating {
 										return
 									}
 									idx := u.catFilter.CurrentIndex()
@@ -315,8 +385,39 @@ func (u *desk) build() error {
 									u.populate()
 								},
 							},
+							ComboBox{ToolTipText: t("Filtrar destaques por status", "Filter highlights by status"),
+								AssignTo:     &u.statusFilter,
+								Model:        statusLabels,
+								CurrentIndex: statusIdx,
+								OnCurrentIndexChanged: func() {
+									if u.building || u.populating {
+										return
+									}
+									idx := u.statusFilter.CurrentIndex()
+									if idx < 0 || idx >= len(statusFilters) {
+										u.filterStatus = "all"
+									} else {
+										u.filterStatus = statusFilters[idx].id
+									}
+									u.index = 0
+									u.populate()
+								},
+							},
 						}},
-						ListBox{AssignTo: &u.queue, ItemStyler: clipRows{u}, Model: []string{}, Font: font(11, false), MinSize: Size{Width: 230, Height: 120}, OnCurrentIndexChanged: u.selectClip},
+						ListBox{
+							AssignTo:              &u.queue,
+							ItemStyler:            clipRows{u},
+							Model:                 []string{},
+							Font:                  font(11, false),
+							MinSize:               Size{Width: 230, Height: 120},
+							ToolTipText:           t("Atalhos: A aprovar e avançar · R/Delete rejeitar e avançar · Espaço reproduzir/parar", "Shortcuts: A approve & next · R/Delete reject & next · Space play/stop"),
+							OnCurrentIndexChanged: u.selectClip,
+							OnKeyDown:             u.handleReviewKey,
+						},
+						Composite{Layout: HBox{MarginsZero: true, Spacing: 6}, Children: []Widget{
+							PushButton{AssignTo: &u.approveAllBtn, Text: t("Aprovar pendentes", "Approve pending"), OnClicked: func() { u.bulkSetPending("approved") }},
+							PushButton{AssignTo: &u.rejectAllBtn, Text: t("Rejeitar pendentes", "Reject pending"), OnClicked: func() { u.bulkSetPending("rejected") }},
+						}},
 						PushButton{AssignTo: &u.export, Text: t("Exportar aprovados…", "Export approved clips…"), OnClicked: u.exportDialog},
 					}},
 					Composite{StretchFactor: 6, Background: solid(panel), Layout: VBox{Margins: Margins{18, 16, 18, 16}, Spacing: 10}, Children: []Widget{
@@ -329,7 +430,7 @@ func (u *desk) build() error {
 						}}}},
 						ImageView{AssignTo: &u.image, Background: solid(walk.RGB(28, 28, 32)), Mode: ImageViewModeZoom, MinSize: Size{Height: 78}, StretchFactor: 10},
 						Composite{AssignTo: &u.previewHost, Visible: false, StretchFactor: 10, Layout: VBox{MarginsZero: true}},
-						Label{AssignTo: &u.interval, TextColor: muted},
+						Label{AssignTo: &u.interval, TextColor: muted, NoPrefix: true},
 						Composite{AssignTo: &u.cutFields, Visible: false, Layout: VBox{MarginsZero: true, Spacing: 6}, Children: []Widget{
 							Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
 								field(t("Título do corte", "Clip title"), LineEdit{AssignTo: &u.name, MaxLength: 160}, 3),
@@ -382,6 +483,24 @@ func (u *desk) build() error {
 	u.skin(view.Children, body, nil)
 	return view.Create()
 }
+
+func (u *desk) refreshInterval() {
+	if u.interval == nil {
+		return
+	}
+	if c := u.clip(); c != nil {
+		dur := math.Max(0, u.end.Value()-u.start.Value())
+		u.interval.SetText(fmt.Sprintf("%s  –  %s  (%s)    ·    %s",
+			clockPrecise(u.start.Value()),
+			clockPrecise(u.end.Value()),
+			formatClipDuration(dur),
+			u.clipCategory.Text(),
+		))
+	} else {
+		u.interval.SetText("")
+	}
+}
+
 func (u *desk) showEditor(post bool) {
 	u.postOpen = post
 	u.cutFields.SetVisible(u.editing && !post)
@@ -399,7 +518,7 @@ func (u *desk) showEditor(post bool) {
 		if name := strings.TrimSpace(u.name.Text()); name != "" {
 			heading = name
 		}
-		u.interval.SetText(fmt.Sprintf("%s  –  %s    ·    %s", clockPrecise(u.start.Value()), clockPrecise(u.end.Value()), u.clipCategory.Text()))
+		u.refreshInterval()
 	}
 	u.editorTitle.SetText(heading)
 	if u.editing {
@@ -430,6 +549,116 @@ func (u *desk) clip() *Clip {
 	return &u.project.Clips[realIdx]
 }
 
+func (u *desk) nextPendingVisibleIndex(fromVisibleIdx int) int {
+	nextVis := make([]int, 0, len(u.project.Clips))
+	for i, c := range u.project.Clips {
+		if clipHasCategory(c, u.filterCat) && clipHasStatus(c, u.filterStatus) {
+			nextVis = append(nextVis, i)
+		}
+	}
+	if len(nextVis) == 0 {
+		return 0
+	}
+	if u.filterStatus == "pending" {
+		if fromVisibleIdx < 0 {
+			return 0
+		}
+		if fromVisibleIdx >= len(nextVis) {
+			return len(nextVis) - 1
+		}
+		return fromVisibleIdx
+	}
+	for i := fromVisibleIdx + 1; i < len(nextVis); i++ {
+		st := u.project.Clips[nextVis[i]].Status
+		if st == "" || st == "pending" {
+			return i
+		}
+	}
+	for i := 0; i <= fromVisibleIdx && i < len(nextVis); i++ {
+		st := u.project.Clips[nextVis[i]].Status
+		if st == "" || st == "pending" {
+			return i
+		}
+	}
+	if fromVisibleIdx < 0 {
+		return 0
+	}
+	if fromVisibleIdx >= len(nextVis) {
+		return len(nextVis) - 1
+	}
+	return fromVisibleIdx
+}
+
+func (u *desk) isTextInputFocused() bool {
+	focused := win.GetFocus()
+	if focused == 0 {
+		return false
+	}
+	parent := win.GetParent(focused)
+	for _, w := range []walk.Widget{u.name, u.contextNote, u.description, u.hashtags, u.start, u.end} {
+		if w == nil {
+			continue
+		}
+		h := w.Handle()
+		if h != 0 && (focused == h || parent == h) {
+			return true
+		}
+	}
+	return false
+}
+
+func (u *desk) handleReviewKey(key walk.Key) {
+	if u.busy || u.restoring || u.clip() == nil || u.isTextInputFocused() {
+		return
+	}
+	switch key {
+	case walk.KeyA:
+		u.advanceAfterEdit = true
+		u.advanceFocusQueue = true
+		u.edit("edit", "approved")
+	case walk.KeyR, walk.KeyDelete:
+		u.advanceAfterEdit = true
+		u.advanceFocusQueue = true
+		u.edit("edit", "rejected")
+	case walk.KeySpace:
+		if u.previewCancel != nil {
+			u.stopPreview()
+		} else {
+			u.edit("preview", "")
+		}
+	}
+}
+
+func (u *desk) bulkSetPending(targetStatus string) {
+	if u.busy || u.restoring {
+		return
+	}
+	ids := make([]string, 0, len(u.visible))
+	for _, realIdx := range u.visible {
+		c := u.project.Clips[realIdx]
+		if c.Status == "" || c.Status == "pending" {
+			ids = append(ids, c.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	var prompt string
+	if targetStatus == "approved" {
+		prompt = fmt.Sprintf(u.t("Aprovar %d corte(s) pendente(s) exibido(s)?", "Approve %d visible pending clip(s)?"), len(ids))
+	} else {
+		prompt = fmt.Sprintf(u.t("Rejeitar %d corte(s) pendente(s) exibido(s)?", "Reject %d visible pending clip(s)?"), len(ids))
+	}
+	if walk.MsgBox(u.mw, title, prompt, walk.MsgBoxYesNo|walk.MsgBoxIconQuestion) != walk.DlgCmdYes {
+		return
+	}
+	u.operate(map[string]any{
+		"action": "bulk_status",
+		"ids":    ids,
+		"status": targetStatus,
+	})
+}
+
 func (u *desk) populate() {
 	if u.building || u.queue == nil || u.status == nil {
 		return
@@ -437,11 +666,13 @@ func (u *desk) populate() {
 	rows := make([]string, 0, len(u.project.Clips))
 	u.visible = u.visible[:0]
 	approved := 0
+	approvedSec := 0.0
 	for i, c := range u.project.Clips {
 		if c.Status == "approved" {
 			approved++
+			approvedSec += math.Max(0, c.End-c.Start)
 		}
-		if !clipHasCategory(c, u.filterCat) {
+		if !clipHasCategory(c, u.filterCat) || !clipHasStatus(c, u.filterStatus) {
 			continue
 		}
 		state := u.t("Pendente", "Pending")
@@ -452,7 +683,7 @@ func (u *desk) populate() {
 		}
 		catTag := u.categoryLabel(c.Category)
 		u.visible = append(u.visible, i)
-		rows = append(rows, fmt.Sprintf("%s · [%s] %s · %s", clock(c.Start), catTag, c.Name, state))
+		rows = append(rows, fmt.Sprintf("%s · %s · [%s] %s · %s", clock(c.Start), formatClipDuration(c.End-c.Start), catTag, c.Name, state))
 	}
 	u.file.SetText(filepath.Base(u.project.Meta.Path))
 	u.file.SetToolTipText(u.project.Meta.Path)
@@ -460,7 +691,12 @@ func (u *desk) populate() {
 		u.file.SetText(u.t("Área de importação", "Import workspace"))
 	}
 	u.queueTitle.SetText(fmt.Sprintf(u.t("Destaques · %d", "Highlights · %d"), len(rows)))
+	summary := fmt.Sprintf(u.t("Aprovados: %d · %s", "Approved: %d · %s"), approved, formatTotalDuration(approvedSec))
+	if u.queueSummary != nil {
+		u.queueSummary.SetText(summary)
+	}
 	idx := u.index
+	u.populating = true
 	_ = u.queue.SetModel(rows)
 	if len(rows) > 0 {
 		if idx < 0 || idx >= len(rows) {
@@ -468,14 +704,15 @@ func (u *desk) populate() {
 		}
 		_ = u.queue.SetCurrentIndex(idx)
 	}
+	u.populating = false
 	u.selectClip()
 	if u.project.Project != "" {
-		u.status.SetText(fmt.Sprintf(u.t("%d cortes aprovados", "Approved clips: %d"), approved))
+		u.status.SetText(summary)
 	}
 }
 
 func (u *desk) selectClip() {
-	if u.building || u.queue == nil || u.words == nil {
+	if u.building || u.populating || u.queue == nil || u.words == nil {
 		return
 	}
 	u.stopPreview()
@@ -484,7 +721,6 @@ func (u *desk) selectClip() {
 	old := u.bitmap
 	u.bitmap = nil
 	if c != nil {
-
 		u.name.SetText(c.Name)
 		_ = u.start.SetValue(c.Start)
 		_ = u.end.SetValue(c.End)
@@ -542,8 +778,14 @@ func (u *desk) controls() {
 	u.welcomeLoad.SetEnabled(idle)
 	u.switchPage.SetEnabled(has)
 	u.load.SetEnabled(idle)
+	if u.prefsBtn != nil {
+		u.prefsBtn.SetEnabled(idle)
+	}
 	u.queue.SetEnabled(idle)
 	u.catFilter.SetEnabled(idle && review)
+	if u.statusFilter != nil {
+		u.statusFilter.SetEnabled(idle && review)
+	}
 	for _, w := range []walk.Widget{u.name, u.clipCategory, u.start, u.end, u.contextNote, u.description, u.hashtags, u.preview, u.copyPostBtn, u.approve, u.reject, u.save} {
 		w.SetEnabled(has)
 	}
@@ -553,6 +795,20 @@ func (u *desk) controls() {
 			approved = true
 			break
 		}
+	}
+	hasPending := false
+	for _, realIdx := range u.visible {
+		st := u.project.Clips[realIdx].Status
+		if st == "" || st == "pending" {
+			hasPending = true
+			break
+		}
+	}
+	if u.approveAllBtn != nil {
+		u.approveAllBtn.SetEnabled(idle && hasPending)
+	}
+	if u.rejectAllBtn != nil {
+		u.rejectAllBtn.SetEnabled(idle && hasPending)
 	}
 	u.export.SetEnabled(idle && approved)
 	u.stop.SetVisible(u.busy)
@@ -591,10 +847,14 @@ func (u *desk) copyPost() {
 func (u *desk) edit(action, status string) {
 	c := u.clip()
 	if c == nil {
+		u.advanceAfterEdit = false
+		u.advanceFocusQueue = false
 		return
 	}
 	a, b := u.start.Value(), u.end.Value()
 	if a > c.Peak || b <= c.Peak || b > u.project.Meta.Duration+.0001 || strings.TrimSpace(u.name.Text()) == "" {
+		u.advanceAfterEdit = false
+		u.advanceFocusQueue = false
 		u.error(errors.New(u.t("Preencha o nome e mantenha o pico entre o início e o fim do vídeo.", "Enter a name and keep the peak inside the clip and the clip inside the video.")))
 		return
 	}

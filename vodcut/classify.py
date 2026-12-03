@@ -19,12 +19,15 @@ CATEGORY_LABELS = {
 _ALIASES = {
     "funny": "funny",
     "engracado": "funny",
+    "engracada": "funny",
+    "hilarious": "funny",
     "comedia": "funny",
     "humor": "funny",
     "risada": "funny",
     "meme": "funny",
     "intense": "intense",
     "intenso": "intense",
+    "intensa": "intense",
     "hype": "intense",
     "clutch": "intense",
     "acao": "intense",
@@ -36,6 +39,7 @@ _ALIASES = {
     "fofura": "cute",
     "wholesome": "cute",
     "carinhoso": "cute",
+    "carinhosa": "cute",
     "story": "story",
     "historia": "story",
     "historia marcante": "story",
@@ -43,11 +47,18 @@ _ALIASES = {
     "desabafo": "story",
     "memorable story": "story",
     "storytime": "story",
+    "emotional": "story",
+    "ending": "story",
 }
+
+_ALIAS_PATTERNS = [
+    (re.compile(rf"\b{re.escape(alias)}\b"), cat)
+    for alias, cat in sorted(_ALIASES.items(), key=lambda kv: -len(kv[0]))
+]
 
 _PATTERNS = {
     "funny": re.compile(
-        r"k{3,}|(?:ha){2,}|(?:rs){2,}|(?:ja){3,}|www+|笑|草|"
+        r"\b(?:k{3,}|(?:ha){2,}|(?:rs){2,}|(?:ja){3,})\b|\bwww+\b(?!\.\w)|笑|草|"
         r"\[(?:laughter|laughing|snorts?)\]|"
         r"i panicked|not a compliment|that'?s what they call me|i'?m goated|"
         r"\b(?:kekw|lulw?|lma+o|lmfao|lol|rofl|piada|engraçad\w*|rindo|morri|zueira|troll\w*|meme|"
@@ -120,8 +131,8 @@ def normalize_category(value: str | None) -> str:
     cleaned = re.sub(r"\s+", " ", cleaned)
     if cleaned in _ALIASES:
         return _ALIASES[cleaned]
-    for alias, cat in _ALIASES.items():
-        if alias in cleaned:
+    for pattern, cat in _ALIAS_PATTERNS:
+        if pattern.search(cleaned):
             return cat
     return "funny"
 
@@ -207,12 +218,16 @@ def classify_clip(clip: dict, lang: str = "en") -> dict:
         )
     # Story bias: sustained speech density + spoken setup/follow-through
     speech_density = word_count / duration
+    story_bonus = 0.0
     if word_count >= 24 or (word_count >= 16 and clip.get("context")):
-        scores["story"] += min(0.75, 0.25 + 0.015 * word_count)
+        story_bonus += min(0.75, 0.25 + 0.015 * word_count)
     if speech_density >= 1.5 and float(breakdown.get("loudness", 0)) < 0.7:
-        scores["story"] += 0.15
+        story_bonus += 0.15
     if clip.get("context"):
-        scores["story"] += 0.12
+        story_bonus += 0.12
+    if scores["story"] == 0.0:
+        story_bonus = min(0.35, story_bonus)
+    scores["story"] += story_bonus
 
     ranked = sorted(CATEGORIES, key=lambda c: (-scores[c], CATEGORIES.index(c)))
     primary = ranked[0]
@@ -284,7 +299,7 @@ def format_post(clip: dict, lang: str = "pt") -> str:
     title = (clip.get("name") or "").strip()
     description = (clip.get("description") or "").strip()
     context_note = (clip.get("context_note") or "").strip()
-    tags = normalize_hashtags(clip.get("hashtags"), clip.get("category", "funny"))
+    tags = normalize_hashtags(clip.get("hashtags"), clip.get("category", "funny"), lang=lang)
     blocks: list[str] = []
     if title:
         blocks.append(title)

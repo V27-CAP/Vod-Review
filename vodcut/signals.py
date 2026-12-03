@@ -61,48 +61,78 @@ def audio_features(
         count = min(len(result["db"]), n - start)
         for values, name in ((db, "db"), (vocal, "vocal")):
             values[start : start + count] = result[name][:count]
-    onset = np.maximum(0, np.diff(db, prepend=db[0]))
-    local = median_filter(db, size=int(cfg["baseline_seconds"]), mode="nearest")
-    loud = np.maximum(db - local, 0)
     voice = db >= cfg["silence_db"]
-    starts = np.flatnonzero(voice & ~np.r_[False, voice[:-1]]).tolist()
-    ends = np.flatnonzero(~voice & np.r_[False, voice[:-1]]).tolist()
+    voiced = db[voice]
+    ref_floor = (float(np.percentile(voiced, 10)) - 3.0) if voiced.size else (cfg["silence_db"] - 6.0)
+    floor = min(-25.0, max(cfg["silence_db"] - 6.0, ref_floor))
+    clamped = np.maximum(db, floor)
+    onset = np.maximum(0, np.diff(clamped, prepend=clamped[0])) if clamped.size else np.zeros_like(clamped)
+    local = median_filter(clamped, size=int(cfg["baseline_seconds"]), mode="nearest") if clamped.size else clamped
+    loud = np.maximum(clamped - local, 0)
+    starts = np.flatnonzero(voice & ~np.r_[False, voice[:-1]]).tolist() if n else []
+    ends = np.flatnonzero(~voice & np.r_[False, voice[:-1]]).tolist() if n else []
     progress("audio", 1)
     return {"loudness": loud, "change": onset, "vocal": vocal}, starts, ends
 
 
-def visual_features(meta: dict, step: int, progress: Progress) -> list:
-    cmd = [
-        "ffmpeg",
-        "-nostdin",
-        "-v",
-        "error",
-        "-i",
-        meta["path"],
-        "-map",
-        f"0:{meta['video_index']}",
-        "-vf",
-        f"fps=1/{step},scale=64:36,format=gray",
-        "-f",
-        "rawvideo",
-        "-",
-    ]
-    values = np.zeros(math.ceil(meta["duration"]))
-    with subprocess.Popen(cmd, stdout=subprocess.PIPE) as proc:
-        prev = None
-        i = 0
-        while True:
-            frame = proc.stdout.read(64 * 36)
-            if not frame:
-                break
-            arr = np.frombuffer(frame, np.uint8).astype(float)
-            if prev is not None and arr.size == prev.size:
-                values[i : i + step] = np.mean(np.abs(arr - prev))
-            prev = arr
-            i += step
-            progress("visual", min(1, i / len(values)))
-        if proc.wait():
-            raise ValueError("FFmpeg visual analysis failed")
+def visual_features(
+    meta: dict, step: int, progress: Progress, baseline_seconds: int = 45
+) -> list:
+    step = max(1, int(step))
+    n = math.ceil(meta["duration"])
+
+    def _run(extra_args: list[str]) -> tuple[np.ndarray, int]:
+        cmd = [
+            "ffmpeg",
+            "-nostdin",
+            "-v",
+            "error",
+            *extra_args,
+            "-i",
+            meta["path"],
+            "-map",
+            f"0:{meta['video_index']}",
+            "-vf",
+            f"fps=1/{step},scale=64:36,format=gray",
+            "-f",
+            "rawvideo",
+            "-",
+        ]
+        vals = np.zeros(n)
+        frames = 0
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE) as proc:
+            prev = None
+            i = 0
+            while True:
+                frame = proc.stdout.read(64 * 36)
+                if len(frame) < 64 * 36:
+                    break
+                frames += 1
+                arr = np.frombuffer(frame, np.uint8).astype(float)
+                if prev is not None and arr.size == prev.size:
+                    vals[max(0, i - step) : i] = np.mean(np.abs(arr - prev))
+                prev = arr
+                i += step
+                progress("visual", min(1, i / max(1, n)))
+            if proc.wait():
+                raise ValueError("FFmpeg visual analysis failed")
+        return vals, frames
+
+    if step >= 2:
+        try:
+            values, frames = _run(["-skip_frame", "nokey"])
+        except ValueError:
+            frames = 0
+            values = np.zeros(n)
+        if frames == 0 or (frames < 2 and n > step):
+            values, _ = _run([])
+    else:
+        values, _ = _run([])
+
+    if values.size:
+        win = max(3, int(baseline_seconds))
+        local = median_filter(values, size=win, mode="nearest")
+        values = np.maximum(values - local, 0.0)
     return values.tolist()
 
 
@@ -157,7 +187,7 @@ def facecam_features(meta: dict, roi: dict, step: int, cfg: dict, progress: Prog
 
             if prev is not None:
                 m = float(np.mean(np.abs(norm - prev) * center_weight))
-                motion[i : i + step] = m
+                motion[max(0, i - step) : i] = m
             if neutral is None:
                 neutral = norm.copy()
             else:
@@ -187,7 +217,7 @@ def facecam_features(meta: dict, roi: dict, step: int, cfg: dict, progress: Prog
         peak = float(np.percentile(x, 98)) if x.size else 0.0
         if peak <= 1e-6:
             peak = float(np.max(x)) if x.size else 0.0
-        return x / peak if peak > 1e-6 else np.zeros_like(x)
+        return np.clip(x / peak, 0.0, 1.0) if peak > 1e-6 else np.zeros_like(x)
 
     combined = 0.40 * unit_scale(motion) + 0.35 * unit_scale(dev_excess) + 0.25 * unit_scale(grad_excess)
     return combined.tolist()
@@ -195,13 +225,20 @@ def facecam_features(meta: dict, roi: dict, step: int, cfg: dict, progress: Prog
 
 def speech_features(segments: list, n: int, cfg: dict) -> np.ndarray:
     values = np.zeros(n)
+    if n <= 0:
+        return values
     pattern = re.compile(cfg["reaction_pattern"], re.IGNORECASE)
     for i, s in enumerate(segments):
         text = s["text"]
         start = s.get("start", s["end"])
-        previous = ""
-        if i and 0 <= start - segments[i - 1]["end"] <= 5:
-            previous = segments[i - 1]["text"]
+        prior = []
+        for j in range(i - 1, max(-1, i - 4), -1):
+            gap = start - segments[j]["end"]
+            if -1.0 <= gap <= 12:
+                prior.append(segments[j]["text"])
+            elif gap > 12:
+                break
+        previous = " ".join(reversed(prior))
         hits = len(pattern.findall(text))
         if comedy_response(text, previous):
             hits = max(hits, cfg["reaction_hits"])

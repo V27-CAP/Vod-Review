@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image/jpeg"
 	"math"
@@ -31,8 +32,11 @@ func loadJPEG(path string) (walk.Image, int, int, error) {
 	return bmp, b.Dx(), b.Dy(), nil
 }
 
-func probeVideoSync(videoPath string, timestamp *float64, extractFrame bool) (ProbeResult, error) {
+func probeVideoSync(ctx context.Context, videoPath string, timestamp *float64, extractFrame bool) (ProbeResult, error) {
 	var out ProbeResult
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	tmp, err := os.MkdirTemp("", "vodcut-probe-")
 	if err != nil {
 		return out, err
@@ -47,7 +51,7 @@ func probeVideoSync(videoPath string, timestamp *float64, extractFrame bool) (Pr
 	if timestamp != nil {
 		req["timestamp"] = *timestamp
 	}
-	raw, err := runWorker(context.Background(), req, func(string, int) {})
+	raw, err := runWorker(ctx, req, func(string, int) {})
 	if err != nil {
 		return out, err
 	}
@@ -106,6 +110,18 @@ func (u *desk) facecamDialog(owner walk.Form, videoPath string, probed ProbeResu
 	var imgRect walk.Rectangle
 	var dragging bool
 	var anchorX, anchorY float64
+
+	probeCtx, probeCancel := context.WithCancel(context.Background())
+	closed := false
+	probeSeq := 0
+	var activeProbeCancel context.CancelFunc
+	defer func() {
+		closed = true
+		if activeProbeCancel != nil {
+			activeProbeCancel()
+		}
+		probeCancel()
+	}()
 
 	clamp01 := func(v float64) float64 {
 		if v < 0 {
@@ -266,6 +282,7 @@ func (u *desk) facecamDialog(owner walk.Form, videoPath string, probed ProbeResu
 					MinValue: 0,
 					MaxValue: 98,
 					Value:    initPct,
+					Tracking: true,
 					OnValueChanged: func() {
 						if frameLabel != nil && probed.Meta.Duration > 0 {
 							ts := probed.Meta.Duration * float64(timeSlider.Value()) / 100.0
@@ -275,18 +292,38 @@ func (u *desk) facecamDialog(owner walk.Form, videoPath string, probed ProbeResu
 				},
 				PushButton{AssignTo: &loadBtn, Text: t("Carregar quadro", "Load frame"), OnClicked: func() {
 					ts := probed.Meta.Duration * float64(timeSlider.Value()) / 100.0
+					probeSeq++
+					seq := probeSeq
+					if activeProbeCancel != nil {
+						activeProbeCancel()
+					}
+					pctx, pcancel := context.WithCancel(probeCtx)
+					activeProbeCancel = pcancel
 					loadBtn.SetEnabled(false)
 					go func() {
-						nextProbe, perr := probeVideoSync(videoPath, &ts, true)
+						defer pcancel()
+						nextProbe, perr := probeVideoSync(pctx, videoPath, &ts, true)
+						if pctx.Err() != nil {
+							return
+						}
 						dlg.Synchronize(func() {
+							if closed || seq != probeSeq {
+								return
+							}
 							loadBtn.SetEnabled(true)
 							if perr != nil {
-								walk.MsgBox(dlg, title, perr.Error(), walk.MsgBoxIconWarning)
+								if !errors.Is(perr, context.Canceled) {
+									walk.MsgBox(dlg, title, perr.Error(), walk.MsgBoxIconWarning)
+								}
 								return
 							}
 							newBmp, nw, nh, lerr := loadJPEG(nextProbe.Frame)
 							if lerr != nil {
 								walk.MsgBox(dlg, title, lerr.Error(), walk.MsgBoxIconWarning)
+								return
+							}
+							if closed || seq != probeSeq {
+								newBmp.Dispose()
 								return
 							}
 							if bmp != nil {
@@ -324,6 +361,13 @@ func (u *desk) facecamDialog(owner walk.Form, videoPath string, probed ProbeResu
 		u.error(err)
 		return current, false
 	}
+	dlg.Closing().Attach(func(*bool, walk.CloseReason) {
+		closed = true
+		if activeProbeCancel != nil {
+			activeProbeCancel()
+		}
+		probeCancel()
+	})
 	if dlg.Run() != walk.DlgCmdOK {
 		return current, false
 	}

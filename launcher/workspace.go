@@ -42,6 +42,27 @@ func (u *desk) welcomePanel() Composite {
 	}}
 }
 
+func (u *desk) statusColor(status string) walk.Color {
+	light := u.Theme == "light"
+	switch status {
+	case "approved":
+		if light {
+			return walk.RGB(28, 138, 72)
+		}
+		return walk.RGB(56, 204, 118)
+	case "rejected":
+		if light {
+			return walk.RGB(192, 57, 43)
+		}
+		return walk.RGB(235, 87, 87)
+	default:
+		if light {
+			return walk.RGB(183, 132, 10)
+		}
+		return walk.RGB(242, 196, 56)
+	}
+}
+
 type clipRows struct{ u *desk }
 
 func (s clipRows) ItemHeightDependsOnWidth() bool  { return false }
@@ -67,18 +88,18 @@ func (s clipRows) StyleItem(st *walk.ListItemStyle) {
 	if selected {
 		fill(c, p.accent, walk.Rectangle{X: r.X, Y: r.Y + 8, Width: 3, Height: r.Height - 16})
 	}
+	badgeColor := u.statusColor(clip.Status)
+	fill(c, badgeColor, walk.Rectangle{X: r.X + 10, Y: r.Y + 13, Width: 8, Height: 8})
 	flags := walk.TextSingleLine | walk.TextEndEllipsis | walk.TextNoPrefix
-	r.X += 12
-	r.Width -= 23
-	r.Y += 6
-	r.Height = 24
-	c.DrawText(clip.Name, u.queue.Font(), p.ink, r, flags)
+	titleRect := walk.Rectangle{X: r.X + 24, Y: r.Y + 6, Width: r.Width - 34, Height: 24}
+	c.DrawText(clip.Name, u.queue.Font(), p.ink, titleRect, flags)
 	state := u.t("Pendente", "Pending")
 	if clip.Status == "approved" {
 		state = u.t("Aprovado", "Approved")
 	} else if clip.Status == "rejected" {
 		state = u.t("Rejeitado", "Rejected")
 	}
-	r.Y += 25
-	c.DrawText(fmt.Sprintf("%s   ·   %s   ·   %s", clock(clip.Start), u.categoryLabel(clip.Category), state), u.queue.Font(), p.muted, r, flags)
+	subRect := walk.Rectangle{X: r.X + 24, Y: r.Y + 31, Width: r.Width - 34, Height: 22}
+	dur := formatClipDuration(clip.End - clip.Start)
+	c.DrawText(fmt.Sprintf("%s  ·  %s  ·  %s  ·  %s", clock(clip.Start), dur, u.categoryLabel(clip.Category), state), u.queue.Font(), p.muted, subRect, flags)
 }

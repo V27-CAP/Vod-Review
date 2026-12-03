@@ -22,6 +22,10 @@ def ffmpeg(args: list, target: Path) -> None:
         )
         if run.returncode:
             raise ValueError(run.stderr.decode(errors="replace")[-1800:] or "FFmpeg failed")
+        if not temp.exists() or temp.stat().st_size == 0:
+            raise ValueError(
+                run.stderr.decode(errors="replace")[-1800:] or "FFmpeg produced no output"
+            )
         temp.replace(target)
     finally:
         temp.unlink(missing_ok=True)
@@ -33,6 +37,47 @@ def probe(path: Path, cache_root: Path | None = None) -> dict:
     if cache_root is not None:
         return cache(cache_root / identity(path) / "probe-v1.json", lambda: _probe_metadata(path))
     return _probe_metadata(path)
+
+
+def _parse_duration(value: object) -> float | None:
+    if value in (None, ""):
+        return None
+    raw = str(value).strip()
+    try:
+        if ":" in raw:
+            parts = raw.split(":")
+            if not (1 <= len(parts) <= 3):
+                return None
+            total = 0.0
+            for part in parts:
+                total = 60.0 * total + float(part)
+        else:
+            total = float(raw)
+    except (ValueError, TypeError):
+        return None
+    return total if math.isfinite(total) and total > 0 else None
+
+
+def _tag_duration(tags: dict | None) -> float | None:
+    if not isinstance(tags, dict):
+        return None
+    for k, v in tags.items():
+        uk = str(k).upper()
+        if uk == "DURATION" or uk.startswith("DURATION-"):
+            parsed = _parse_duration(v)
+            if parsed is not None:
+                return parsed
+    return None
+
+
+def _valid_fps(raw: object) -> str | None:
+    if not raw:
+        return None
+    try:
+        frac = Fraction(str(raw))
+    except (ValueError, ZeroDivisionError):
+        return None
+    return str(raw) if frac > 0 else None
 
 
 def _probe_metadata(path: Path) -> dict:
@@ -66,11 +111,17 @@ def _probe_metadata(path: Path) -> dict:
         )
         for idx, s in enumerate(audio_streams)
     ]
-    duration = float(data["format"]["duration"])
-    fps = video["avg_frame_rate"]
-    if fps in {"0/0", "0/1"}:
-        fps = video["r_frame_rate"]
-    if not math.isfinite(duration) or duration <= 0 or Fraction(fps) <= 0:
+    fmt = data.get("format") or {}
+    duration = (
+        _parse_duration(fmt.get("duration"))
+        or _parse_duration(video.get("duration"))
+        or _parse_duration(audio.get("duration"))
+        or _tag_duration(video.get("tags"))
+        or _tag_duration(fmt.get("tags"))
+        or _tag_duration(audio.get("tags"))
+    )
+    fps = _valid_fps(video.get("avg_frame_rate")) or _valid_fps(video.get("r_frame_rate")) or "30"
+    if duration is None or not math.isfinite(duration) or duration <= 0:
         raise ValueError("Invalid source timing")
     return dict(
         path=str(path.resolve()),
@@ -86,7 +137,7 @@ def _probe_metadata(path: Path) -> dict:
         sar=video.get("sample_aspect_ratio", "1:1"),
         field=video.get("field_order", "progressive"),
         timecode=video.get("tags", {}).get(
-            "timecode", data["format"].get("tags", {}).get("timecode", "")
+            "timecode", fmt.get("tags", {}).get("timecode", "")
         ),
     )
 
@@ -98,10 +149,14 @@ def select_audio_track(meta: dict, track_index: int = -1) -> tuple[str, int, boo
         if 0 <= track_index < len(tracks):
             chosen = tracks[track_index]
             dedicated = len(tracks) > 1
-            return f"0:a:{chosen['audio_index']}", int(chosen.get("channels", meta.get("channels", 2))), dedicated
+            raw_ch = chosen.get("channels")
+            ch = int(raw_ch) if raw_ch else (int(meta.get("channels") or 2) if raw_ch is None else 2)
+            return f"0:a:{chosen['audio_index']}", ch, dedicated
         first = tracks[0]
-        return f"0:a:{first['audio_index']}", int(first.get("channels", meta.get("channels", 2))), False
-    return "0:a:0", int(meta.get("channels", 2) or 2), False
+        raw_ch = first.get("channels")
+        ch = int(raw_ch) if raw_ch else (int(meta.get("channels") or 2) if raw_ch is None else 2)
+        return f"0:a:{first['audio_index']}", ch, False
+    return "0:a:0", int(meta.get("channels") or 2), False
 
 
 def voice_filter_chain(
@@ -214,7 +269,10 @@ def extract_facecam_crop(
 
 def chunks(duration: float, size: int) -> Iterator[tuple[int, float]]:
     for start in range(0, math.ceil(duration), size):
-        yield start, min(size, duration - start)
+        length = min(size, duration - start)
+        if start > 0 and length < 0.05:
+            continue
+        yield start, length
 
 
 def prepare(meta: dict, root: Path, cfg: dict, progress: Progress) -> tuple[list, list]:
@@ -232,9 +290,10 @@ def prepare(meta: dict, root: Path, cfg: dict, progress: Progress) -> tuple[list
     waves, transcript = [], []
     model = None
     timing = list(chunks(meta["duration"], size))
+    chunk_lengths = {start: length for start, length in timing}
     for i, (start, length) in enumerate(timing):
         wav = pcm_dir / f"{start}.wav"
-        progress("extract", i / len(timing))
+        progress("extract", i / max(1, len(timing)))
         if not wav.exists():
             ffmpeg(
                 [
@@ -280,10 +339,11 @@ def prepare(meta: dict, root: Path, cfg: dict, progress: Progress) -> tuple[list
             audio_map,
             afilter,
             vad_params,
-            "words-fast-v1" if fast else "words-v2",
+            "words-fast-v2" if fast else "words-v3",
         )
         for i, (start, wav) in enumerate(waves):
-            progress("transcribe", i / len(waves))
+            progress("transcribe", i / max(1, len(waves)))
+            length = chunk_lengths[start]
 
             def transcribe() -> list:
                 nonlocal model
@@ -326,24 +386,37 @@ def prepare(meta: dict, root: Path, cfg: dict, progress: Progress) -> tuple[list
                     vad_filter=True,
                     vad_parameters=vad_params,
                     beam_size=settings["beam_size"],
+                    condition_on_previous_text=False,
                     **decode_options,
                 )
                 log.info("Transcribing chunk %s in %s", start, info.language)
-                return [
-                    dict(
-                        start=start + s.start,
-                        end=min(meta["duration"], start + s.end),
-                        text=s.text.strip(),
-                        language=info.language,
-                        words=[
-                            dict(start=start + w.start, end=start + w.end, text=w.word)
-                            for w in s.words or []
-                        ],
+                max_end = min(meta["duration"], start + length)
+                out = []
+                for s in segments:
+                    text = s.text.strip()
+                    if not text:
+                        continue
+                    seg_end = min(max_end, start + s.end)
+                    seg_start = min(seg_end, start + s.start)
+                    out.append(
+                        dict(
+                            start=seg_start,
+                            end=seg_end,
+                            text=text,
+                            language=info.language,
+                            words=[
+                                dict(
+                                    start=min(max_end, start + w.start),
+                                    end=min(max_end, start + w.end),
+                                    text=w.word,
+                                )
+                                for w in s.words or []
+                            ],
+                        )
                     )
-                    for s in segments
-                    if s.text.strip()
-                ]
+                return out
 
             transcript.extend(cache(root / f"words-{signature}" / f"{start}.json", transcribe))
+        transcript.sort(key=lambda s: (s["start"], s["end"]))
         progress("transcribe", 1)
     return waves, transcript

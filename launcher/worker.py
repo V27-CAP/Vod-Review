@@ -60,9 +60,11 @@ def run(request):
         for name in ("transcription", "audio", "visual", "facecam", "voice_isolation", "judge"):
             if name in form:
                 cfg["analysis"][name] = bool(form[name])
-        if form.get("fast_transcription"):
-            cfg["analysis"]["beam_size"] = 1
-            cfg["analysis"]["fast_transcription"] = True
+        if "fast_transcription" in form:
+            fast = bool(form["fast_transcription"])
+            cfg["analysis"]["fast_transcription"] = fast
+            if fast:
+                cfg["analysis"]["beam_size"] = 1
         if form.get("speech_language") in ("auto", "pt", "en", "ja", "es"):
             cfg["analysis"]["language"] = form["speech_language"]
         if "audio_track" in form:
@@ -113,6 +115,21 @@ def run(request):
 
         return str(deliver(project, request["formats"], request["vertical"], progress))
 
+    if action == "bulk_status":
+        target_status = request.get("status")
+        if target_status not in ("pending", "approved", "rejected"):
+            raise ValueError("Confira o status informado. / Check the requested status.")
+        raw_ids = request.get("ids")
+        target_ids = set(raw_ids) if isinstance(raw_ids, list) else None
+        for c in project["clips"]:
+            if target_ids is not None:
+                if c["id"] in target_ids:
+                    c["status"] = target_status
+            elif c.get("status", "pending") in ("", "pending"):
+                c["status"] = target_status
+        save(review, project)
+        return ""
+
     clip = next(c for c in project["clips"] if c["id"] == request["id"])
     start, end = float(request["start"]), float(request["end"])
     if not 0 <= start <= clip["peak"] < end <= meta["duration"] + 0.0001:
@@ -142,13 +159,15 @@ def run(request):
             updates["description"] = str(request["description"]).strip()
         if "hashtags" in request and request["hashtags"] is not None:
             updates["hashtags"] = normalize_hashtags(
-                request["hashtags"], updates.get("category", clip.get("category", "funny"))
+                request["hashtags"],
+                updates.get("category", clip.get("category", "funny")),
+                lang=meta.get("output_language", "pt"),
             )
         clip.update(updates)
         save(review, project)
         return ""
     if action == "preview":
-        from vodcut.media import ffmpeg
+        from vodcut.media import ffmpeg, select_audio_track
 
         if identity(Path(meta["path"])) != project_id:
             raise ValueError("O vídeo de origem mudou. / The source video changed.")
@@ -158,7 +177,15 @@ def run(request):
         pend = min(float(meta["duration"]), max(pend, end))
         if pend <= pstart + 0.1:
             pstart, pend = start, end
-        dest = CACHE / project_id / "previews" / (key("desktop-v2", round(pstart, 3), round(pend, 3)) + ".mpg")
+        track_index = int(meta.get("selected_audio_track", -1))
+        audio_map, _, _ = select_audio_track(meta, track_index)
+        audio_map_opt = audio_map if audio_map.endswith("?") else f"{audio_map}?"
+        dest = (
+            CACHE
+            / project_id
+            / "previews"
+            / (key("desktop-v3", round(pstart, 3), round(pend, 3), audio_map_opt) + ".mpg")
+        )
         if not dest.exists():
             progress("preview", 0)
             ffmpeg(
@@ -172,7 +199,7 @@ def run(request):
                     "-map",
                     f"0:{meta['video_index']}",
                     "-map",
-                    "0:a:0?",
+                    audio_map_opt,
                     "-vf",
                     "scale=-2:min(480\\,trunc(ih/2)*2)",
                     "-r",

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-CACHE = Path(os.environ.get("VODCUT_CACHE", Path.home() / "VODCut-data")).resolve()
+CACHE = Path((os.environ.get("VODCUT_CACHE") or "").strip() or Path.home() / "VODCut-data").resolve()
 Progress = Callable[[str, float], None]
 log = logging.getLogger("vodcut")
 
@@ -28,6 +28,17 @@ PRESETS: dict[str, dict[str, dict[str, Any]]] = {
             "top_n": 20,
             "min_score": 0.16,
             "merge_gap": 0,
+        },
+        "weights": {
+            "loudness": 0.14,
+            "change": 0.13,
+            "vocal": 0.13,
+            "transcript": 0.28,
+            "chat_rate": 0.09,
+            "chat_laugh": 0.10,
+            "chat_users": 0.09,
+            "motion": 0.04,
+            "facecam": 0.12,
         },
         "judge": {
             "style": "short_clips",
@@ -148,6 +159,9 @@ def config(path: Path = ROOT / "config.toml") -> dict:
         and f["baseline_seconds"] >= 1
         and 0 <= f["voice_side_level"] <= 1
         and 20 <= f["voice_highpass_hz"] < f["voice_lowpass_hz"] <= 8000
+        and isinstance(f["voice_denoise_nf"], (int, float))
+        and not isinstance(f["voice_denoise_nf"], bool)
+        and -80 <= f["voice_denoise_nf"] <= -20
         and 0 < f["vad_threshold"] < 1
         and f["vad_min_speech_ms"] > 0
         and f["vad_min_silence_ms"] > 0
@@ -171,6 +185,10 @@ def config(path: Path = ROOT / "config.toml") -> dict:
     judge.setdefault("api_key", "")
     judge.setdefault("vision", False)
     judge.setdefault("style", a["preset"])
+    provider = judge["provider"].strip().lower() if isinstance(judge["provider"], str) else ""
+    if provider not in ("local", "lmstudio", "ollama", "openai", "gemini"):
+        raise ValueError(f"Unsupported judge provider: {judge['provider']}")
+    judge["provider"] = provider
     if not (
         0 <= judge["blend"] <= 1
         and judge["understandability_weight"] >= 0
@@ -195,17 +213,18 @@ def identity(path: Path) -> str:
 
 def save(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-        mode="w", encoding="utf-8", dir=path.parent, delete=False
-    ) as stream:
-        temp = Path(stream.name)
-        try:
+    temp: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, delete=False
+        ) as stream:
+            temp = Path(stream.name)
             stream.write(json.dumps(data, ensure_ascii=False, allow_nan=False))
-        except Exception:
-            stream.close()
+        temp.replace(path)
+    except BaseException:
+        if temp is not None:
             temp.unlink(missing_ok=True)
-            raise
-    temp.replace(path)
+        raise
 
 
 def read(path: Path) -> Any:
@@ -214,7 +233,14 @@ def read(path: Path) -> Any:
 
 def cache(path: Path, build: Callable[[], Any]) -> Any:
     if path.exists():
-        return read(path)
+        try:
+            return read(path)
+        except (json.JSONDecodeError, ValueError, OSError) as exc:
+            log.warning("Rebuilding corrupt cache entry %s: %s", path, exc)
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
     value = build()
     save(path, value)
     return value

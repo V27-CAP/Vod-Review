@@ -39,6 +39,7 @@
     </header>
     <main>
       <div hidden="" id="notice" role="status"></div>
+      <div hidden="" id="aiWarn" role="status"></div>
       <div hidden="" id="jobs"></div>
       <section id="welcome">
         <div class="mast">
@@ -47,7 +48,7 @@
 
             <div class="hero-action">
               <p data-t="intro"></p>
-              <button class="primary" id="start">
+              <button class="primary" disabled="" id="start">
                 <i data-icon="folder"></i
                 ><span data-t="startHere"></span></button
               ><small>MP4 · MKV · MOV</small>
@@ -93,7 +94,7 @@
         <div class="actions">
           <button disabled="" id="export">
             <i data-icon="out"></i><span data-t="export"></span></button
-          ><button class="primary" id="import">
+          ><button class="primary" disabled="" id="import">
             <i data-icon="plus"></i><span data-t="import"></span>
           </button>
         </div>
@@ -133,6 +134,7 @@
           </div>
           <p class="queuehelp" data-t="queueHint"></p>
           <div id="tabs"></div>
+          <div id="catTabs"></div>
           <div id="cards"></div>
         </section>
       </div>
@@ -175,12 +177,63 @@
               type="button"
             ></button></div
         ></label>
+        <div class="two">
+          <label
+            ><span data-t="preset"></span
+            ><select id="preset">
+              <option data-t="preset_short_clips" value="short_clips"></option>
+              <option
+                data-t="preset_funny_moments"
+                value="funny_moments"
+              ></option>
+              <option
+                data-t="preset_best_moments"
+                value="best_moments"
+              ></option></select></label
+          ><label
+            ><span data-t="outputLanguage"></span
+            ><select id="output_language">
+              <option data-t="langEn" value="en"></option>
+              <option data-t="langPt" value="pt"></option></select
+          ></label>
+        </div>
         <details class="advanced">
           <summary data-t="advanced"></summary>
           <p data-t="advancedHint"></p>
           <fieldset>
             <legend data-t="modules"></legend>
             <div class="checks" id="modules"></div>
+          </fieldset>
+          <fieldset>
+            <legend data-t="audioSpeech"></legend>
+            <label
+              ><span data-t="audioTrack"></span>
+              <div class="pathrow">
+                <select id="audio_track">
+                  <option data-t="audioTrackAuto" value="-1"></option></select
+                ><button
+                  data-t="readTracks"
+                  id="probeTracks"
+                  type="button"
+                ></button>
+              </div>
+              <small class="trackhint" id="trackHint"></small
+            ></label>
+            <div class="two">
+              <label
+                ><span data-t="speechLanguage"></span
+                ><select id="speech_language">
+                  <option data-t="speechAuto" value="auto"></option>
+                  <option data-t="speechPt" value="pt"></option>
+                  <option data-t="speechEn" value="en"></option>
+                  <option data-t="speechJa" value="ja"></option>
+                  <option data-t="speechEs" value="es"></option></select></label
+              ><label class="inlinecheck"
+                ><input id="fast_transcription" type="checkbox" /><span
+                  ><b data-t="fastTranscription"></b
+                  ><small data-t="fastTranscriptionHelp"></small></span
+              ></label>
+            </div>
           </fieldset>
           <div class="three">
             <label
@@ -209,6 +262,38 @@
                 type="number"
             /></label>
           </div>
+          <fieldset class="ai-box" id="aiSettings">
+            <legend data-t="aiSettings"></legend>
+            <div class="two">
+              <label
+                ><span data-t="aiProvider"></span
+                ><select id="ai_provider">
+                  <option value="lmstudio">LM Studio</option>
+                  <option value="ollama">Ollama</option>
+                  <option value="openai">OpenAI</option>
+                  <option value="gemini">Google Gemini</option>
+                </select></label
+              ><label
+                ><span data-t="aiModel"></span><input id="ai_model" type="text"
+              /></label>
+            </div>
+            <label
+              ><span data-t="aiEndpoint"></span
+              ><input id="ai_endpoint" type="url"
+            /></label>
+            <label
+              ><span data-t="aiApiKey"></span
+              ><input
+                autocomplete="off"
+                id="ai_api_key"
+                type="password"
+            /></label>
+            <label class="inlinecheck"
+              ><input id="ai_vision" type="checkbox" /><span
+                ><b data-t="aiVision"></b
+                ><small data-t="aiVisionHelp"></small></span
+            ></label>
+          </fieldset>
         </details>
         <p class="error" role="alert"></p>
         <button class="primary wide" data-t="analyze"></button>
@@ -232,6 +317,10 @@
               ><input type="checkbox" value="mp4" /><span
                 ><b data-t="fmtmp4"></b
                 ><small data-t="helpmp4"></small></span></label
+            ><label
+              ><input type="checkbox" value="posts" /><span
+                ><b data-t="fmtposts"></b
+                ><small data-t="helpposts"></small></span></label
             ><label
               ><input type="checkbox" value="csv" /><span
                 ><b data-t="fmtcsv"></b

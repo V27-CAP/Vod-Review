@@ -13,12 +13,20 @@ from scipy.ndimage import median_filter
 
 
 def seconds(value: object) -> float:
-    fields = str(value).strip().split(":")
-    if len(fields) > 3 or not fields:
+    raw = str(value).strip()
+    sign = -1.0 if raw.startswith("-") else 1.0
+    if raw.startswith(("+", "-")):
+        raw = raw[1:].strip()
+    fields = raw.split(":")
+    if len(fields) > 3 or not fields or any(not f for f in fields):
         raise ValueError("Expected seconds or HH:MM:SS")
     total = 0.0
     for field in fields:
-        total = 60 * total + float(field)
+        part = float(field)
+        if part < 0:
+            raise ValueError("Invalid timestamp")
+        total = 60 * total + part
+    total *= sign
     if not math.isfinite(total):
         raise ValueError("Invalid timestamp")
     return total
@@ -79,18 +87,50 @@ def unpack(row: dict) -> tuple[float, str, str]:
     message = row.get("message") or row.get("text") or row.get("body") or ""
     if isinstance(message, dict):
         message = message.get("body") or " ".join(
-            f.get("text", "") for f in message.get("fragments", [])
+            f.get("text", "") for f in (message.get("fragments") or []) if isinstance(f, dict)
         )
     return seconds(stamp), str(author), str(message)
 
 
+def _sliding_unique(per_sec: list[set], size: int) -> np.ndarray:
+    n = len(per_sec)
+    out = np.zeros(n, dtype=float)
+    if not n:
+        return out
+    left = size // 2
+    right = size - 1 - left
+    counts: dict[str, int] = {}
+    for idx in range(0, min(n, right + 1)):
+        for u in per_sec[idx]:
+            counts[u] = counts.get(u, 0) + 1
+    out[0] = len(counts)
+    for t in range(1, n):
+        add_idx = t + right
+        if add_idx < n:
+            for u in per_sec[add_idx]:
+                counts[u] = counts.get(u, 0) + 1
+        rem_idx = t - left - 1
+        if rem_idx >= 0:
+            for u in per_sec[rem_idx]:
+                rem = counts[u] - 1
+                if rem:
+                    counts[u] = rem
+                else:
+                    del counts[u]
+        out[t] = len(counts)
+    return out
+
+
 def chat_features(path: Path, n: int, cfg: dict) -> dict:
-    size = int(cfg["chat_bin_seconds"])
-    count = math.ceil(n / size)
-    rate, laugh = np.zeros(count), np.zeros(count)
-    users = [set() for _ in range(count)]
+    if n <= 0:
+        return dict(chat_rate=[], chat_users=[], chat_laugh=[])
+    size = max(1, int(cfg["chat_bin_seconds"]))
+    win_size = min(size, n)
+    rate_s = np.zeros(n, dtype=float)
+    anon_laugh_s = np.zeros(n, dtype=float)
+    users_s = [set() for _ in range(n)]
+    laugh_users_s = [set() for _ in range(n)]
     pattern = re.compile(cfg["laughter_pattern"], re.IGNORECASE)
-    laughing_users = [set() for _ in range(count)]
     valid = 0
     total = 0
     for row in records(path):
@@ -104,27 +144,38 @@ def chat_features(path: Path, n: int, cfg: dict) -> dict:
         stamp -= cfg["chat_delay_seconds"]
         if 0 <= stamp < n:
             valid += 1
-            i = int(stamp) // size
-            rate[i] += 1
-            # One named chatter can contribute one laugh per bin. Preserve
+            sec = int(stamp)
+            rate_s[sec] += 1
+            # One named chatter can contribute one laugh per sliding window. Preserve
             # message activity separately, including emotes and reposts.
             visible_text = re.sub(r"(?:https?://|www\.)\S+", "", message, flags=re.I)
-            if pattern.search(visible_text) and (not author or author not in laughing_users[i]):
-                laugh[i] += 1
+            if pattern.search(visible_text):
                 if author:
-                    laughing_users[i].add(author)
+                    laugh_users_s[sec].add(author)
+                else:
+                    anon_laugh_s[sec] += 1
             if author:
-                users[i].add(author)
+                users_s[sec].add(author)
     if total and not valid:
         raise ValueError("Chat has no readable VOD-relative timestamps inside this recording")
-    window = max(3, int(cfg["baseline_seconds"] / size))
+
+    sum_kernel = np.ones(win_size, dtype=float)
+    smooth_kernel = sum_kernel / win_size
+    rate_w = np.convolve(rate_s, sum_kernel, mode="same")[:n]
+    users_w = _sliding_unique(users_s, win_size)
+    laugh_w = _sliding_unique(laugh_users_s, win_size) + np.convolve(
+        anon_laugh_s, sum_kernel, mode="same"
+    )[:n]
+    baseline = max(3, int(cfg["baseline_seconds"]))
 
     def excess(x: np.ndarray) -> list:
-        above = np.maximum(0, x - median_filter(x, size=window, mode="nearest"))
-        return np.repeat(above, size)[:n].tolist()
+        above = np.maximum(0.0, x - median_filter(x, size=baseline, mode="nearest"))
+        return np.convolve(above, smooth_kernel, mode="same")[:n].tolist()
 
+    raw_laugh = laugh_w / np.maximum(1.0, rate_w) * np.log1p(laugh_w) * (laugh_w / (laugh_w + 1.0))
+    chat_laugh = np.convolve(raw_laugh, smooth_kernel, mode="same")[:n].tolist()
     return dict(
-        chat_rate=excess(rate),
-        chat_users=excess(np.array([len(u) for u in users])),
-        chat_laugh=np.repeat(laugh / np.maximum(1, rate) * np.log1p(laugh), size)[:n].tolist(),
+        chat_rate=excess(rate_w),
+        chat_users=excess(users_w),
+        chat_laugh=chat_laugh,
     )

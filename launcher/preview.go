@@ -73,8 +73,18 @@ func (u *desk) playPreview(res PreviewResult, clip Clip) {
 		previewStart = clip.Start
 		previewEnd = clip.End
 	}
-	clipStart := u.start.Value()
-	clipEnd := u.end.Value()
+	curClipStart := func() float64 {
+		if u.start != nil {
+			return u.start.Value()
+		}
+		return clip.Start
+	}
+	curClipEnd := func() float64 {
+		if u.end != nil {
+			return u.end.Value()
+		}
+		return clip.End
+	}
 	clipPeak := clip.Peak
 	totalDuration := u.project.Meta.Duration
 
@@ -100,10 +110,15 @@ func (u *desk) playPreview(res PreviewResult, clip Clip) {
 	currentSpeed := 1000
 	currentVolume := 100
 	syncing := false
-	currentPosMs := int(math.Round(math.Max(0, clipStart-previewStart) * 1000))
-	if currentPosMs > lengthMs {
-		currentPosMs = 0
+	draggingSeek := false
+	clipStartMs := func() int {
+		ms := int(math.Round(math.Max(0, curClipStart()-previewStart) * 1000))
+		if ms < 0 || ms >= lengthMs-150 {
+			return 0
+		}
+		return ms
 	}
+	currentPosMs := clipStartMs()
 
 	fit := func() {
 		if frame != nil {
@@ -132,8 +147,8 @@ func (u *desk) playPreview(res PreviewResult, clip Clip) {
 				"VOD: %s / %s   ·   Clip: %s – %s   ·   Peak: %s"),
 			clockPrecise(vodPos),
 			clockPrecise(previewEnd),
-			clock(clipStart),
-			clock(clipEnd),
+			clock(curClipStart()),
+			clock(curClipEnd()),
 			clock(clipPeak),
 		))
 	}
@@ -168,26 +183,51 @@ func (u *desk) playPreview(res PreviewResult, clip Clip) {
 		}
 		syncing = true
 		if seekSlider != nil {
-			seekSlider.SetValue(targetMs / 100)
+			val := targetMs / 100
+			if val < 0 {
+				val = 0
+			}
+			if val > sliderMax {
+				val = sliderMax
+			}
+			seekSlider.SetValue(val)
 		}
 		syncing = false
 		updateReadout(targetMs)
 	}
 	togglePlay := func() {
-		mode, ok := mciQuery("status vodcutpreview mode")
+		mode, okMode := mciQuery("status vodcutpreview mode")
+		modeClean := strings.ToLower(strings.TrimSpace(mode))
+		if posStr, okPos := mciQuery("status vodcutpreview position"); okPos {
+			if ms, err := strconv.Atoi(strings.TrimSpace(posStr)); err == nil {
+				currentPosMs = ms
+			}
+		}
 		isPlayingNow := playing
-		if ok {
-			isPlayingNow = strings.EqualFold(strings.TrimSpace(mode), "playing")
+		if okMode {
+			isPlayingNow = modeClean == "playing"
 		}
 		if isPlayingNow {
 			mci("pause vodcutpreview")
 			playing = false
 		} else {
-			if currentPosMs >= lengthMs-150 {
-				currentPosMs = 0
-				mci("play vodcutpreview from 0")
+			atEOF := currentPosMs >= lengthMs-150 || (okMode && modeClean == "stopped" && currentPosMs >= lengthMs-500)
+			if atEOF {
+				startMs := clipStartMs()
+				currentPosMs = startMs
+				mci(fmt.Sprintf("play vodcutpreview from %d", startMs))
+				syncing = true
+				if seekSlider != nil {
+					val := startMs / 100
+					if val > sliderMax {
+						val = sliderMax
+					}
+					seekSlider.SetValue(val)
+				}
+				syncing = false
+				updateReadout(startMs)
 			} else {
-				mci("play vodcutpreview")
+				mci(fmt.Sprintf("play vodcutpreview from %d", currentPosMs))
 			}
 			applySpeed()
 			playing = true
@@ -245,12 +285,30 @@ func (u *desk) playPreview(res PreviewResult, clip Clip) {
 					MinValue:  0,
 					MaxValue:  sliderMax,
 					Value:     currentPosMs / 100,
+					Tracking:  true,
 					OnKeyDown: handleKey,
+					OnMouseDown: func(_, _ int, button walk.MouseButton) {
+						if button == walk.LeftButton {
+							draggingSeek = true
+						}
+					},
+					OnMouseUp: func(_, _ int, button walk.MouseButton) {
+						if button == walk.LeftButton && draggingSeek {
+							draggingSeek = false
+							seekToMs(seekSlider.Value() * 100)
+						}
+					},
 					OnValueChanged: func() {
 						if syncing {
 							return
 						}
-						seekToMs(seekSlider.Value() * 100)
+						targetMs := seekSlider.Value() * 100
+						if draggingSeek {
+							currentPosMs = targetMs
+							updateReadout(targetMs)
+							return
+						}
+						seekToMs(targetMs)
 					},
 				},
 				Composite{Layout: HBox{MarginsZero: true, Spacing: 6}, Children: []Widget{
@@ -259,9 +317,11 @@ func (u *desk) playPreview(res PreviewResult, clip Clip) {
 						refocusSeek()
 					}},
 					PushButton{Text: "-5s", OnClicked: func() { jumpRelative(-5000) }},
+					PushButton{Text: "-1s", OnClicked: func() { jumpRelative(-1000) }},
+					PushButton{Text: "+1s", OnClicked: func() { jumpRelative(1000) }},
 					PushButton{Text: "+5s", OnClicked: func() { jumpRelative(5000) }},
 					PushButton{Text: t("Ir ao início", "Jump to start"), OnClicked: func() {
-						seekToMs(int(math.Round(math.Max(0, clipStart-previewStart) * 1000)))
+						seekToMs(int(math.Round(math.Max(0, curClipStart()-previewStart) * 1000)))
 						refocusSeek()
 					}},
 					PushButton{Text: t("Ir ao pico", "Jump to peak"), OnClicked: func() {
@@ -308,12 +368,17 @@ func (u *desk) playPreview(res PreviewResult, clip Clip) {
 					}},
 					Label{Text: t("Volume:", "Volume:")},
 					Slider{
-						AssignTo:  &volSlider,
-						MinValue:  0,
-						MaxValue:  100,
-						Value:     100,
-						MaxSize:   Size{Width: 140},
-						OnKeyDown: handleKey,
+						AssignTo: &volSlider,
+						MinValue: 0,
+						MaxValue: 100,
+						Value:    100,
+						Tracking: true,
+						MaxSize:  Size{Width: 140},
+						OnKeyDown: func(key walk.Key) {
+							if key == walk.KeySpace {
+								togglePlay()
+							}
+						},
 						OnValueChanged: func() {
 							currentVolume = volSlider.Value()
 							if currentVolume > 0 && muted {
@@ -333,10 +398,10 @@ func (u *desk) playPreview(res PreviewResult, clip Clip) {
 							refocusSeek()
 							return
 						}
-						clipStart = vodTime
-						_ = u.start.SetValue(clipStart)
+						_ = u.start.SetValue(vodTime)
+						u.refreshInterval()
 						updateReadout(currentPosMs)
-						u.status.SetText(fmt.Sprintf(t("Início marcado em %s · Clique em Aprovar ou salve em Ajustar corte.", "Start marked at %s · Approve or save in Edit clip."), clockPrecise(clipStart)))
+						u.status.SetText(fmt.Sprintf(t("Início marcado em %s · Clique em Aprovar ou salve em Ajustar corte.", "Start marked at %s · Approve or save in Edit clip."), clockPrecise(vodTime)))
 						refocusSeek()
 					}},
 					PushButton{Text: t("Marcar fim aqui", "Mark end here"), OnClicked: func() {
@@ -346,10 +411,10 @@ func (u *desk) playPreview(res PreviewResult, clip Clip) {
 							refocusSeek()
 							return
 						}
-						clipEnd = vodTime
-						_ = u.end.SetValue(clipEnd)
+						_ = u.end.SetValue(vodTime)
+						u.refreshInterval()
 						updateReadout(currentPosMs)
-						u.status.SetText(fmt.Sprintf(t("Fim marcado em %s · Clique em Aprovar ou salve em Ajustar corte.", "End marked at %s · Approve or save in Edit clip."), clockPrecise(clipEnd)))
+						u.status.SetText(fmt.Sprintf(t("Fim marcado em %s · Clique em Aprovar ou salve em Ajustar corte.", "End marked at %s · Approve or save in Edit clip."), clockPrecise(vodTime)))
 						refocusSeek()
 					}},
 					HSpacer{},
@@ -377,7 +442,7 @@ func (u *desk) playPreview(res PreviewResult, clip Clip) {
 	u.preview.SetText(t("Parar prévia", "Stop preview"))
 	if !mci(fmt.Sprintf("open \"%s\" type mpegvideo alias vodcutpreview parent %d style child", res.Path, frame.Handle())) {
 		nativeControls.SetVisible(false)
-		u.portablePreview(ctx, frame, panel, res.Path, math.Max(0, clipStart-previewStart))
+		u.portablePreview(ctx, frame, panel, res.Path, math.Max(0, curClipStart()-previewStart))
 		return
 	}
 	opened = true
@@ -395,12 +460,16 @@ func (u *desk) playPreview(res PreviewResult, clip Clip) {
 	mci("window vodcutpreview state show")
 	applyAudio()
 	applySpeed()
+	currentPosMs = clipStartMs()
 	if currentPosMs > 0 && currentPosMs < lengthMs {
 		mci(fmt.Sprintf("play vodcutpreview from %d", currentPosMs))
 	} else {
 		currentPosMs = 0
 		mci("play vodcutpreview from 0")
 	}
+	syncing = true
+	seekSlider.SetValue(currentPosMs / 100)
+	syncing = false
 	updateReadout(currentPosMs)
 	updatePlayButton()
 	refocusSeek()
@@ -430,7 +499,7 @@ func (u *desk) playPreview(res PreviewResult, clip Clip) {
 							updatePlayButton()
 						}
 					}
-					if okPos {
+					if okPos && !draggingSeek {
 						if ms, err := strconv.Atoi(strings.TrimSpace(posStr)); err == nil {
 							currentPosMs = ms
 							syncing = true
