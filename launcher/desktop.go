@@ -59,6 +59,10 @@ type desk struct {
 	previewHost         *walk.Composite
 	welcome, reviewArea *walk.Composite
 	welcomeLoad         *walk.PushButton
+	queuePane           *walk.ScrollView
+	editorPane          *walk.ScrollView
+	paneSwitch          *walk.PushButton
+	compact, listOpen   bool
 	settings
 	prefs, aiPrefs, optsPrefs              string
 	ai                                     AISettings
@@ -345,7 +349,7 @@ func (u *desk) build() error {
 		return Composite{StretchFactor: weight, Layout: VBox{MarginsZero: true, Spacing: 3}, Children: []Widget{caption(label), input}}
 	}
 	view := MainWindow{
-		AssignTo: &u.mw, Title: title, Font: font(11, false), Size: Size{Width: 1140, Height: 760}, MinSize: Size{Width: 840, Height: 600},
+		AssignTo: &u.mw, Title: title, Font: font(11, false), Size: Size{Width: 1140, Height: 760}, MinSize: Size{Width: 520, Height: 380},
 		Background: solid(body), Layout: VBox{Alignment: AlignHNearVNear, MarginsZero: true, SpacingZero: true},
 		OnKeyDown: u.handleReviewKey,
 		OnDropFiles: func(paths []string) {
@@ -362,113 +366,136 @@ func (u *desk) build() error {
 			}},
 			Composite{StretchFactor: 50, Background: solid(body), Layout: VBox{Alignment: AlignHNearVNear, Margins: Margins{20, 16, 20, 12}, Spacing: 10}, Children: []Widget{
 				u.welcomePanel(),
+				PushButton{AssignTo: &u.paneSwitch, Visible: false, OnClicked: func() {
+					u.listOpen = !u.listOpen
+					if u.listOpen {
+						u.stopPreview()
+					}
+					u.arrangeReview()
+					if u.listOpen {
+						u.queue.SetFocus()
+					} else {
+						u.preview.SetFocus()
+					}
+				}},
 				Composite{AssignTo: &u.reviewArea, StretchFactor: 30, Visible: false, Layout: HBox{MarginsZero: true, Spacing: 16}, Children: []Widget{
-					Composite{StretchFactor: 2, Background: solid(panel), Layout: VBox{Margins: Margins{16, 16, 16, 16}, Spacing: 10}, Children: []Widget{
-						Label{AssignTo: &u.queueTitle, Font: font(15, true), TextColor: ink, EllipsisMode: EllipsisEnd, NoPrefix: true},
-						Label{AssignTo: &u.queueSummary, Font: font(9, true), TextColor: muted, EllipsisMode: EllipsisEnd, NoPrefix: true},
-						Composite{Layout: HBox{MarginsZero: true, Spacing: 6}, Children: []Widget{
-							ComboBox{ToolTipText: t("Filtrar destaques por categoria", "Filter highlights by category"),
-								AssignTo:     &u.catFilter,
-								Model:        filterLabels,
-								CurrentIndex: filterIdx,
-								OnCurrentIndexChanged: func() {
-									if u.building || u.populating {
-										return
-									}
-									idx := u.catFilter.CurrentIndex()
-									if idx <= 0 || idx > len(clipCategories) {
-										u.filterCat = "all"
-									} else {
-										u.filterCat = clipCategories[idx-1].id
-									}
-									u.index = 0
-									u.populate()
+					ScrollView{AssignTo: &u.queuePane, StretchFactor: 2, MinSize: Size{Width: 280}, Background: solid(panel), Layout: Grid{MarginsZero: true, Columns: 1}, Children: []Widget{
+						Composite{Background: solid(panel), Layout: VBox{Margins: Margins{16, 16, 16, 16}, Spacing: 10}, Children: []Widget{
+							Label{AssignTo: &u.queueTitle, Font: font(15, true), TextColor: ink, EllipsisMode: EllipsisEnd, NoPrefix: true},
+							Label{AssignTo: &u.queueSummary, Font: font(9, true), TextColor: muted, EllipsisMode: EllipsisEnd, NoPrefix: true},
+							Composite{Layout: HBox{MarginsZero: true, Spacing: 6}, Children: []Widget{
+								ComboBox{ToolTipText: t("Filtrar destaques por categoria", "Filter highlights by category"),
+									AssignTo:     &u.catFilter,
+									Model:        filterLabels,
+									CurrentIndex: filterIdx,
+									OnCurrentIndexChanged: func() {
+										if u.building || u.populating {
+											return
+										}
+										idx := u.catFilter.CurrentIndex()
+										if idx <= 0 || idx > len(clipCategories) {
+											u.filterCat = "all"
+										} else {
+											u.filterCat = clipCategories[idx-1].id
+										}
+										u.index = 0
+										u.populate()
+									},
 								},
-							},
-							ComboBox{ToolTipText: t("Filtrar destaques por status", "Filter highlights by status"),
-								AssignTo:     &u.statusFilter,
-								Model:        statusLabels,
-								CurrentIndex: statusIdx,
-								OnCurrentIndexChanged: func() {
-									if u.building || u.populating {
-										return
-									}
-									idx := u.statusFilter.CurrentIndex()
-									if idx < 0 || idx >= len(statusFilters) {
-										u.filterStatus = "all"
-									} else {
-										u.filterStatus = statusFilters[idx].id
-									}
-									u.index = 0
-									u.populate()
+								ComboBox{ToolTipText: t("Filtrar destaques por status", "Filter highlights by status"),
+									AssignTo:     &u.statusFilter,
+									Model:        statusLabels,
+									CurrentIndex: statusIdx,
+									OnCurrentIndexChanged: func() {
+										if u.building || u.populating {
+											return
+										}
+										idx := u.statusFilter.CurrentIndex()
+										if idx < 0 || idx >= len(statusFilters) {
+											u.filterStatus = "all"
+										} else {
+											u.filterStatus = statusFilters[idx].id
+										}
+										u.index = 0
+										u.populate()
+									},
 								},
+							}},
+							ListBox{
+								AssignTo:              &u.queue,
+								ItemStyler:            clipRows{u},
+								Model:                 []string{},
+								Font:                  font(11, false),
+								MinSize:               Size{Width: 230, Height: 120},
+								ToolTipText:           t("Atalhos: A aprovar e avançar · R/Delete rejeitar e avançar · Espaço reproduzir/parar", "Shortcuts: A approve & next · R/Delete reject & next · Space play/stop"),
+								OnCurrentIndexChanged: u.selectClip,
+								OnItemActivated: func() {
+									if u.compact && u.clip() != nil {
+										u.listOpen = false
+										u.arrangeReview()
+										u.preview.SetFocus()
+									}
+								},
+								OnKeyDown: u.handleReviewKey,
 							},
+							Composite{Layout: HBox{MarginsZero: true, Spacing: 6}, Children: []Widget{
+								PushButton{AssignTo: &u.approveAllBtn, Text: t("Aprovar pendentes", "Approve pending"), OnClicked: func() { u.bulkSetPending("approved") }},
+								PushButton{AssignTo: &u.rejectAllBtn, Text: t("Rejeitar pendentes", "Reject pending"), OnClicked: func() { u.bulkSetPending("rejected") }},
+							}},
+							PushButton{AssignTo: &u.export, Text: t("Exportar aprovados…", "Export approved clips…"), OnClicked: u.exportDialog},
 						}},
-						ListBox{
-							AssignTo:              &u.queue,
-							ItemStyler:            clipRows{u},
-							Model:                 []string{},
-							Font:                  font(11, false),
-							MinSize:               Size{Width: 230, Height: 120},
-							ToolTipText:           t("Atalhos: A aprovar e avançar · R/Delete rejeitar e avançar · Espaço reproduzir/parar", "Shortcuts: A approve & next · R/Delete reject & next · Space play/stop"),
-							OnCurrentIndexChanged: u.selectClip,
-							OnKeyDown:             u.handleReviewKey,
-						},
-						Composite{Layout: HBox{MarginsZero: true, Spacing: 6}, Children: []Widget{
-							PushButton{AssignTo: &u.approveAllBtn, Text: t("Aprovar pendentes", "Approve pending"), OnClicked: func() { u.bulkSetPending("approved") }},
-							PushButton{AssignTo: &u.rejectAllBtn, Text: t("Rejeitar pendentes", "Reject pending"), OnClicked: func() { u.bulkSetPending("rejected") }},
-						}},
-						PushButton{AssignTo: &u.export, Text: t("Exportar aprovados…", "Export approved clips…"), OnClicked: u.exportDialog},
 					}},
-					Composite{StretchFactor: 6, Background: solid(panel), Layout: VBox{Margins: Margins{18, 16, 18, 16}, Spacing: 10}, Children: []Widget{
-						Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{Label{AssignTo: &u.editorTitle, Font: font(17, true), TextColor: ink, StretchFactor: 6, EllipsisMode: EllipsisEnd, NoPrefix: true}, HSpacer{}, PushButton{AssignTo: &u.preview, Text: t("Reproduzir", "Play"), OnClicked: func() {
-							if u.previewCancel != nil {
-								u.stopPreview()
-							} else {
-								u.edit("preview", "")
-							}
-						}}}},
-						ImageView{AssignTo: &u.image, Background: solid(walk.RGB(28, 28, 32)), Mode: ImageViewModeZoom, MinSize: Size{Height: 78}, StretchFactor: 10},
-						Composite{AssignTo: &u.previewHost, Visible: false, StretchFactor: 10, Layout: VBox{MarginsZero: true}},
-						Label{AssignTo: &u.interval, TextColor: muted, NoPrefix: true},
-						Composite{AssignTo: &u.cutFields, Visible: false, Layout: VBox{MarginsZero: true, Spacing: 6}, Children: []Widget{
-							Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
-								field(t("Título do corte", "Clip title"), LineEdit{AssignTo: &u.name, MaxLength: 160}, 3),
-								field(t("Categoria", "Category"), ComboBox{AssignTo: &u.clipCategory, Model: catLabels, CurrentIndex: 0}, 2),
-							}},
-							Composite{Layout: HBox{MarginsZero: true, Spacing: 12}, Children: []Widget{
-								field(t("Início em segundos", "Start in seconds"), NumberEdit{AssignTo: &u.start, Decimals: 3, MinValue: 0, MaxValue: 9999999, Increment: 0.1}, 1),
-								field(t("Fim em segundos", "End in seconds"), NumberEdit{AssignTo: &u.end, Decimals: 3, MinValue: 0, MaxValue: 9999999, Increment: 0.1}, 1),
-							}},
-							Label{AssignTo: &u.reason, TextColor: muted, EllipsisMode: EllipsisEnd, NoPrefix: true},
-						}},
-						Composite{AssignTo: &u.transcriptBox, Layout: VBox{MarginsZero: true, Spacing: 3}, Children: []Widget{
-							caption(t("Transcrição", "Transcript")),
-							TextEdit{AssignTo: &u.words, ReadOnly: true, VScroll: true, MinSize: Size{Height: 46}, MaxSize: Size{Height: 78}},
-						}},
-						Composite{AssignTo: &u.postFields, Visible: false, Layout: VBox{MarginsZero: true, Spacing: 6}, Children: []Widget{
-							Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
-								caption(t("Contexto", "Context")), LineEdit{AssignTo: &u.contextNote},
-							}},
-							caption(t("Descrição para post", "Post description")),
-							TextEdit{AssignTo: &u.description, VScroll: true, MinSize: Size{Height: 38}, MaxSize: Size{Height: 64}},
-							Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
-								caption(t("Hashtags", "Hashtags")), LineEdit{AssignTo: &u.hashtags},
-							}},
-							PushButton{AssignTo: &u.copyPostBtn, Text: t("Copiar post", "Copy post"), OnClicked: u.copyPost},
-						}},
-						Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
-							PushButton{AssignTo: &u.switchPage, OnClicked: func() {
-								if u.postOpen {
-									u.showEditor(false)
+					ScrollView{AssignTo: &u.editorPane, StretchFactor: 6, Background: solid(panel), Layout: Grid{Columns: 1, MarginsZero: true}, Children: []Widget{
+						Composite{Background: solid(panel), Layout: VBox{Margins: Margins{18, 16, 18, 16}, Spacing: 10}, Children: []Widget{
+							Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{Label{AssignTo: &u.editorTitle, Font: font(17, true), TextColor: ink, StretchFactor: 6, EllipsisMode: EllipsisEnd, NoPrefix: true}, HSpacer{}, PushButton{AssignTo: &u.preview, Text: t("Reproduzir", "Play"), OnClicked: func() {
+								if u.previewCancel != nil {
+									u.stopPreview()
 								} else {
-									u.editing = !u.editing
-									u.showEditor(false)
+									u.edit("preview", "")
 								}
+							}}}},
+							ImageView{AssignTo: &u.image, Background: solid(walk.RGB(28, 28, 32)), Mode: ImageViewModeZoom, MinSize: Size{Height: 78}, StretchFactor: 10},
+							Composite{AssignTo: &u.previewHost, Visible: false, StretchFactor: 10, Layout: VBox{MarginsZero: true}},
+							Label{AssignTo: &u.interval, TextColor: muted, NoPrefix: true},
+							Composite{AssignTo: &u.cutFields, Visible: false, Layout: VBox{MarginsZero: true, Spacing: 6}, Children: []Widget{
+								Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
+									field(t("Título do corte", "Clip title"), LineEdit{AssignTo: &u.name, MaxLength: 160}, 3),
+									field(t("Categoria", "Category"), ComboBox{AssignTo: &u.clipCategory, Model: catLabels, CurrentIndex: 0}, 2),
+								}},
+								Composite{Layout: HBox{MarginsZero: true, Spacing: 12}, Children: []Widget{
+									field(t("Início em segundos", "Start in seconds"), NumberEdit{AssignTo: &u.start, Decimals: 3, MinValue: 0, MaxValue: 9999999, Increment: 0.1}, 1),
+									field(t("Fim em segundos", "End in seconds"), NumberEdit{AssignTo: &u.end, Decimals: 3, MinValue: 0, MaxValue: 9999999, Increment: 0.1}, 1),
+								}},
+								Label{AssignTo: &u.reason, TextColor: muted, EllipsisMode: EllipsisEnd, NoPrefix: true},
 							}},
-							PushButton{AssignTo: &u.save, Text: t("Salvar ajustes", "Save edits"), OnClicked: func() { u.edit("edit", "") }},
-							HSpacer{}, PushButton{AssignTo: &u.reject, Text: t("Rejeitar", "Reject"), OnClicked: func() { u.edit("edit", "rejected") }},
-							PushButton{Name: "primary", AssignTo: &u.approve, Text: t("Aprovar corte", "Approve clip"), OnClicked: func() { u.edit("edit", "approved") }},
+							Composite{AssignTo: &u.transcriptBox, Layout: VBox{MarginsZero: true, Spacing: 3}, Children: []Widget{
+								caption(t("Transcrição", "Transcript")),
+								TextEdit{AssignTo: &u.words, ReadOnly: true, VScroll: true, MinSize: Size{Height: 46}, MaxSize: Size{Height: 78}},
+							}},
+							Composite{AssignTo: &u.postFields, Visible: false, Layout: VBox{MarginsZero: true, Spacing: 6}, Children: []Widget{
+								Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
+									caption(t("Contexto", "Context")), LineEdit{AssignTo: &u.contextNote},
+								}},
+								caption(t("Descrição para post", "Post description")),
+								TextEdit{AssignTo: &u.description, VScroll: true, MinSize: Size{Height: 38}, MaxSize: Size{Height: 64}},
+								Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
+									caption(t("Hashtags", "Hashtags")), LineEdit{AssignTo: &u.hashtags},
+								}},
+								PushButton{AssignTo: &u.copyPostBtn, Text: t("Copiar post", "Copy post"), OnClicked: u.copyPost},
+							}},
+							Composite{Layout: Flow{MarginsZero: true, Spacing: 6}, Children: []Widget{
+								PushButton{AssignTo: &u.switchPage, OnClicked: func() {
+									if u.postOpen {
+										u.showEditor(false)
+									} else {
+										u.editing = !u.editing
+										u.showEditor(false)
+									}
+								}},
+								PushButton{AssignTo: &u.save, Text: t("Salvar ajustes", "Save edits"), OnClicked: func() { u.edit("edit", "") }},
+								PushButton{AssignTo: &u.reject, Text: t("Rejeitar", "Reject"), OnClicked: func() { u.edit("edit", "rejected") }},
+								PushButton{Name: "primary", AssignTo: &u.approve, Text: t("Aprovar corte", "Approve clip"), OnClicked: func() { u.edit("edit", "approved") }},
+							}},
 						}},
 					}},
 				}},
@@ -481,7 +508,20 @@ func (u *desk) build() error {
 		},
 	}
 	u.skin(view.Children, body, nil)
-	return view.Create()
+	if err := view.Create(); err != nil {
+		return err
+	}
+	u.compact = u.mw.ClientBounds().Width < compactReviewWidth
+	u.mw.SizeChanged().Attach(func() {
+		width := u.mw.ClientBounds().Width
+		if width <= 0 || (width < compactReviewWidth) == u.compact {
+			return
+		}
+		u.compact = width < compactReviewWidth
+		u.listOpen = false
+		u.arrangeReview()
+	})
+	return nil
 }
 
 func (u *desk) refreshInterval() {
@@ -621,6 +661,10 @@ func (u *desk) handleReviewKey(key walk.Key) {
 		u.advanceFocusQueue = true
 		u.edit("edit", "rejected")
 	case walk.KeySpace:
+		if u.compact && u.listOpen {
+			u.listOpen = false
+			u.arrangeReview()
+		}
 		if u.previewCancel != nil {
 			u.stopPreview()
 		} else {
@@ -773,7 +817,7 @@ func (u *desk) controls() {
 	review := u.project.Project != ""
 	u.welcome.SetVisible(!review)
 	u.reviewArea.SetVisible(review)
-	u.file.SetVisible(review)
+	u.arrangeReview()
 	u.load.SetVisible(review)
 	u.welcomeLoad.SetEnabled(idle)
 	u.switchPage.SetEnabled(has)

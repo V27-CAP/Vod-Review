@@ -311,7 +311,7 @@ func (u *desk) playPreview(res PreviewResult, clip Clip) {
 						seekToMs(targetMs)
 					},
 				},
-				Composite{Layout: HBox{MarginsZero: true, Spacing: 6}, Children: []Widget{
+				Composite{Layout: Flow{MarginsZero: true, Spacing: 6}, Children: []Widget{
 					PushButton{AssignTo: &playPauseBtn, Text: t("Pausar (Espaço)", "Pause (Space)"), OnClicked: func() {
 						togglePlay()
 						refocusSeek()
@@ -328,7 +328,6 @@ func (u *desk) playPreview(res PreviewResult, clip Clip) {
 						seekToMs(int(math.Round(math.Max(0, clipPeak-previewStart) * 1000)))
 						refocusSeek()
 					}},
-					HSpacer{},
 					PushButton{AssignTo: &more, Text: t("Mais opções", "More options"), OnClicked: func() {
 						show := !audioControls.Visible()
 						audioControls.SetVisible(show)

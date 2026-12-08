@@ -229,6 +229,13 @@ func (u *desk) skin(items []Widget, background walk.Color, primary **walk.PushBu
 	p := u.colors()
 	for i, item := range items {
 		switch w := item.(type) {
+		case ScrollView:
+			bg := background
+			if brush, ok := w.Background.(SolidColorBrush); ok {
+				bg = brush.Color
+			}
+			u.skin(w.Children, bg, primary)
+			items[i] = w
 		case Composite:
 			bg := background
 			if brush, ok := w.Background.(SolidColorBrush); ok {

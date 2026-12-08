@@ -35,7 +35,7 @@ func brandMark(p palette) Widget {
 func (u *desk) welcomePanel() Composite {
 	p, t := u.colors(), u.t
 	return Composite{AssignTo: &u.welcome, Background: solid(p.panel), Layout: VBox{Margins: Margins{36, 24, 36, 24}, Spacing: 14}, Children: []Widget{
-		VSpacer{}, Label{Text: t("Encontre os destaques da sua live", "Find highlights in your stream"), Font: font(25, true), TextColor: p.ink},
+		VSpacer{}, TextLabel{Text: t("Encontre os destaques da sua live", "Find highlights in your stream"), Font: font(25, true), TextColor: p.ink},
 		TextLabel{Text: t("Arraste uma gravação para cá ou escolha um arquivo MP4, MKV ou MOV.", "Drop a recording here or choose an MP4, MKV or MOV file."), TextColor: p.muted},
 		Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{PushButton{Name: "primary", AssignTo: &u.welcomeLoad, Text: t("Escolher vídeo…", "Choose video…"), MinSize: Size{Width: 165, Height: 40}, OnClicked: u.pickVideo}, HSpacer{}}},
 		VSpacer{},
@@ -102,4 +102,22 @@ func (s clipRows) StyleItem(st *walk.ListItemStyle) {
 	subRect := walk.Rectangle{X: r.X + 24, Y: r.Y + 31, Width: r.Width - 34, Height: 22}
 	dur := formatClipDuration(clip.End - clip.Start)
 	c.DrawText(fmt.Sprintf("%s  ·  %s  ·  %s  ·  %s", clock(clip.Start), dur, u.categoryLabel(clip.Category), state), u.queue.Font(), p.muted, subRect, flags)
+}
+
+// Client width in device-independent pixels required for both review panes.
+const compactReviewWidth = 960
+
+func (u *desk) arrangeReview() {
+	review := u.project.Project != ""
+	list := u.listOpen || u.clip() == nil
+	u.queuePane.SetVisible(!u.compact || list)
+	u.editorPane.SetVisible(!u.compact || !list)
+	u.file.SetVisible(review && !u.compact)
+	u.paneSwitch.SetVisible(review && u.compact)
+	u.paneSwitch.SetEnabled(u.clip() != nil && !u.busy && !u.restoring)
+	if list {
+		u.paneSwitch.SetText(u.t("Abrir corte selecionado", "Open selected clip"))
+	} else {
+		u.paneSwitch.SetText(u.t("Ver lista de destaques", "Show highlight list"))
+	}
 }
