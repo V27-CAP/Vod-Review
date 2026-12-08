@@ -116,13 +116,22 @@ def xml_document(m: dict, clips: list, vertical: bool) -> ET.Element:
     video = tag(media, "video")
     video_format(tag(video, "format"), m, base, ntsc, vertical)
     tracks = [tag(video, "track")]
-    if m["channels"]:
+    audio_tracks = m.get("audio_tracks") or []
+    selected = int(m.get("selected_audio_track", -1))
+    if not 0 <= selected < len(audio_tracks):
+        selected = 0
+    channel_counts = [int(track.get("channels") or m["channels"] or 2) for track in audio_tracks]
+    channels = channel_counts[selected] if channel_counts else m["channels"]
+    first_channel = sum(channel_counts[:selected])
+    source_channels = sum(channel_counts) if channel_counts else channels
+    if channels:
+        audio_rate = (audio_tracks[selected].get("sample_rate") if audio_tracks else None) or m["audio_rate"]
         audio = tag(media, "audio")
-        tag(audio, "numOutputChannels", max(2, m["channels"]))
+        tag(audio, "numOutputChannels", max(2, channels))
         sample = tag(tag(audio, "format"), "samplecharacteristics")
         tag(sample, "depth", 16)
-        tag(sample, "samplerate", m["audio_rate"])
-        tracks.extend(tag(audio, "track") for _ in range(m["channels"]))
+        tag(sample, "samplerate", audio_rate)
+        tracks.extend(tag(audio, "track") for _ in range(channels))
     cursor = 0
     for i, c in enumerate(clips, 1):
         a = min(duration - 1, max(0, round(c["start"] * fps)))
@@ -146,16 +155,16 @@ def xml_document(m: dict, clips: list, vertical: bool) -> ET.Element:
                 timecode(file, m, base, ntsc, True)
                 fmedia = tag(file, "media")
                 video_format(tag(fmedia, "video"), m, base, ntsc, False)
-                if m["channels"]:
+                if channels:
                     fa = tag(fmedia, "audio")
                     fs = tag(fa, "samplecharacteristics")
                     tag(fs, "depth", 16)
                     tag(fs, "samplerate", m["audio_rate"])
-                    tag(fa, "channelcount", m["channels"])
+                    tag(fa, "channelcount", source_channels)
             if j:
                 st = tag(item, "sourcetrack")
                 tag(st, "mediatype", "audio")
-                tag(st, "trackindex", j)
+                tag(st, "trackindex", first_channel + j)
             for k, linked in enumerate(ids):
                 link = tag(item, "link")
                 tag(link, "linkclipref", linked)

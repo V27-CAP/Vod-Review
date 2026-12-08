@@ -38,6 +38,7 @@ type FacecamROI struct {
 }
 
 type VideoMeta struct {
+	VideoIndex    int          `json:"video_index"`
 	AIUnavailable bool         `json:"ai_unavailable"`
 	Path          string       `json:"path"`
 	Duration      float64      `json:"duration"`

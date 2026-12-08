@@ -111,6 +111,7 @@ func (u *desk) playPreview(res PreviewResult, clip Clip) {
 	currentVolume := 100
 	syncing := false
 	draggingSeek := false
+	var lastDragSeek time.Time
 	clipStartMs := func() int {
 		ms := int(math.Round(math.Max(0, curClipStart()-previewStart) * 1000))
 		if ms < 0 || ms >= lengthMs-150 {
@@ -287,17 +288,6 @@ func (u *desk) playPreview(res PreviewResult, clip Clip) {
 					Value:     currentPosMs / 100,
 					Tracking:  true,
 					OnKeyDown: handleKey,
-					OnMouseDown: func(_, _ int, button walk.MouseButton) {
-						if button == walk.LeftButton {
-							draggingSeek = true
-						}
-					},
-					OnMouseUp: func(_, _ int, button walk.MouseButton) {
-						if button == walk.LeftButton && draggingSeek {
-							draggingSeek = false
-							seekToMs(seekSlider.Value() * 100)
-						}
-					},
 					OnValueChanged: func() {
 						if syncing {
 							return
@@ -305,6 +295,10 @@ func (u *desk) playPreview(res PreviewResult, clip Clip) {
 						targetMs := seekSlider.Value() * 100
 						if draggingSeek {
 							currentPosMs = targetMs
+							if time.Since(lastDragSeek) >= 80*time.Millisecond {
+								mci(fmt.Sprintf("seek vodcutpreview to %d", targetMs))
+								lastDragSeek = time.Now()
+							}
 							updateReadout(targetMs)
 							return
 						}
@@ -445,6 +439,15 @@ func (u *desk) playPreview(res PreviewResult, clip Clip) {
 		return
 	}
 	opened = true
+	bindTimeline(seekSlider, func(active bool) {
+		draggingSeek = active
+		if active {
+			lastDragSeek = time.Time{}
+			if playing {
+				mci("pause vodcutpreview")
+			}
+		}
+	})
 
 	mci("set vodcutpreview time format milliseconds")
 	if lenStr, ok := mciQuery("status vodcutpreview length"); ok {
@@ -491,7 +494,7 @@ func (u *desk) playPreview(res PreviewResult, clip Clip) {
 					}
 					posStr, okPos := mciQuery("status vodcutpreview position")
 					modeStr, okMode := mciQuery("status vodcutpreview mode")
-					if okMode {
+					if okMode && !draggingSeek {
 						isP := strings.EqualFold(strings.TrimSpace(modeStr), "playing")
 						if isP != playing {
 							playing = isP

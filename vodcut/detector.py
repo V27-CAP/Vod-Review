@@ -161,7 +161,7 @@ def rank(
                 signals=leading,
                 context=bool(context[p]),
                 status="pending",
-                thumbnail=f"p{p}.jpg",
+                thumbnail=f"p{p}-accurate.jpg",
             )
         )
         merged_peak_times[clip_id] = [peak]
@@ -306,7 +306,6 @@ def detect(
             try:
                 ffmpeg(
                     [
-                        "-noaccurate_seek",
                         "-ss",
                         ts,
                         "-i",

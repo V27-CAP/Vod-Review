@@ -250,7 +250,7 @@ class DetectorImprovementTests(unittest.TestCase):
         )
         self.assertEqual((a2, b2), (20.8, 45.2))
 
-    def test_detect_parallel_thumbnails_noaccurate_seek_and_fault_tolerance(self):
+    def test_detect_parallel_thumbnails_accurate_seek_and_fault_tolerance(self):
         cfg = config()
         cfg["analysis"].update(judge=False, visual=False, facecam=False, audio=False)
         segments = [
@@ -261,7 +261,7 @@ class DetectorImprovementTests(unittest.TestCase):
 
         def fake_ffmpeg(args, target):
             captured_args.append(list(args))
-            if target.name.endswith("60.jpg"):
+            if len(captured_args) == 1:
                 raise ValueError("EOF seeking thumbnail")
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(b"fake-jpg")
@@ -280,8 +280,8 @@ class DetectorImprovementTests(unittest.TestCase):
         self.assertEqual(len(result["clips"]), 2)
         self.assertEqual(len(captured_args), 2)
         for args in captured_args:
-            self.assertEqual(args[0], "-noaccurate_seek")
-            self.assertEqual(args[1], "-ss")
+            self.assertEqual(args[0], "-ss")
+            self.assertNotIn("-noaccurate_seek", args)
 
 
 class MediaImprovementTests(unittest.TestCase):

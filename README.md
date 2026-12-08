@@ -19,6 +19,8 @@ A janela usa controles nativos do Windows e abre diretamente pelo executável. P
 
 With Git LFS installed, run `git lfs pull` to fetch the packaged offline runtime. With Go 1.23+ and Python 3.11+ on PATH, run `python launcher/package.py downloads/VODCut-Studio.exe build/VODCut-Studio.exe`. This embeds the native desktop code and worker with the exact runtime ZIP, so the Windows app recognizes earlier installations. The Common Controls manifest is in `launcher/studio.manifest`. Regenerate its Go resource after changing it with `rsrc -arch amd64 -manifest studio.manifest -o resource_windows_amd64.syso` in the launcher directory.
 
+Na revisão, **Explorar VOD** abre a gravação inteira na janela do corte. Arraste a barra para pesquisar por imagem e solte para ver o quadro original. **Ampliar trecho** concentra a barra em até 30 segundos. Use **−1 quadro** e **+1 quadro** para encontrar a reação. **Iniciar neste quadro** e **Terminar neste quadro** incluem os quadros escolhidos. Aprove o corte ou salve os ajustes para gravar a edição.
+
 ## Optional Python CLI and browser interface from source
 
 1. Install **64-bit Python 3.11 or 3.12** from python.org, including the Windows Python launcher and Tcl/Tk.

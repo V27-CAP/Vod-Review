@@ -47,6 +47,8 @@ var statusFilters = []statusFilterDef{
 type settings struct{ Theme, Lang string }
 
 type desk struct {
+	explore               *walk.PushButton
+	scrubbing             bool
 	building, populating  bool
 	cutFields, postFields *walk.Composite
 	switchPage            *walk.PushButton
@@ -447,8 +449,11 @@ func (u *desk) build() error {
 					}},
 					ScrollView{AssignTo: &u.editorPane, StretchFactor: 6, Background: solid(panel), Layout: Grid{Columns: 1, MarginsZero: true}, Children: []Widget{
 						Composite{Background: solid(panel), Layout: VBox{Margins: Margins{18, 16, 18, 16}, Spacing: 10}, Children: []Widget{
-							Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{Label{AssignTo: &u.editorTitle, Font: font(17, true), TextColor: ink, StretchFactor: 6, EllipsisMode: EllipsisEnd, NoPrefix: true}, HSpacer{}, PushButton{AssignTo: &u.preview, Text: t("Reproduzir", "Play"), OnClicked: func() {
-								if u.previewCancel != nil {
+							Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{Label{AssignTo: &u.editorTitle, Font: font(17, true), TextColor: ink, StretchFactor: 6, EllipsisMode: EllipsisEnd, NoPrefix: true}, HSpacer{}, PushButton{AssignTo: &u.explore, Text: t("Explorar VOD", "Explore VOD"), OnClicked: u.exploreVOD}, PushButton{AssignTo: &u.preview, Text: t("Reproduzir", "Play"), OnClicked: func() {
+								if u.scrubbing {
+									u.stopPreview()
+									u.edit("preview", "")
+								} else if u.previewCancel != nil {
 									u.stopPreview()
 								} else {
 									u.edit("preview", "")
@@ -830,7 +835,7 @@ func (u *desk) controls() {
 	if u.statusFilter != nil {
 		u.statusFilter.SetEnabled(idle && review)
 	}
-	for _, w := range []walk.Widget{u.name, u.clipCategory, u.start, u.end, u.contextNote, u.description, u.hashtags, u.preview, u.copyPostBtn, u.approve, u.reject, u.save} {
+	for _, w := range []walk.Widget{u.name, u.clipCategory, u.start, u.end, u.contextNote, u.description, u.hashtags, u.explore, u.preview, u.copyPostBtn, u.approve, u.reject, u.save} {
 		w.SetEnabled(has)
 	}
 	approved := false

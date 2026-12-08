@@ -3,7 +3,7 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from vodcut.export import validate_xml, write_xml
+from vodcut.export import validate_xml, write_xml, xml_document
 
 
 class ExportTests(unittest.TestCase):
@@ -39,6 +39,14 @@ class ExportTests(unittest.TestCase):
             root.write(path)
             with self.assertRaises(ValueError):
                 validate_xml(path)
+
+    def test_selected_mono_mic_after_stereo_mix(self):
+        meta = dict(path="obs.mkv", duration=30, fps="25", width=640, height=360,
+                    channels=2, audio_rate=48000, selected_audio_track=1,
+                    audio_tracks=[dict(channels=2), dict(channels=1)])
+        root = xml_document(meta, [dict(name="A", start=1, end=2, peak=1.5)], False)
+        self.assertEqual([n.text for n in root.findall(".//sourcetrack/trackindex")], ["3"])
+        self.assertEqual(root.findtext(".//file/media/audio/channelcount"), "3")
 
     def test_silent_source_uses_native_size(self):
         with tempfile.TemporaryDirectory() as tmp:
