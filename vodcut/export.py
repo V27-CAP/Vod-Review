@@ -105,7 +105,7 @@ def _marker_comment(c: dict, lang: str) -> str:
 def xml_document(m: dict, clips: list, vertical: bool) -> ET.Element:
     path = Path(m["path"]).resolve()
     base, ntsc, fps = exchange_rate(m["fps"])
-    duration = max(1, round(m["duration"] * fps))
+    duration = max(1, round(m["duration"] * fps), max((c.get("source_out_frame", 0) for c in clips), default=0))
     lang = "en" if m.get("output_language") == "en" else "pt"
     root = ET.Element("xmeml", version="4")
     seq = tag(root, "sequence", id="sequence-1")
@@ -135,8 +135,8 @@ def xml_document(m: dict, clips: list, vertical: bool) -> ET.Element:
         tracks.extend(tag(audio, "track") for _ in range(channels))
     cursor = 0
     for i, c in enumerate(clips, 1):
-        a = min(duration - 1, max(0, round(c["start"] * fps)))
-        b = min(duration, max(a + 1, round(c["end"] * fps)))
+        a = min(duration - 1, max(0, c.get("source_in_frame", round(c["start"] * fps))))
+        b = min(duration, max(a + 1, c.get("source_out_frame", round(c["end"] * fps))))
         length = b - a
         ids = [f"clip-{i}-{j}" for j in range(len(tracks))]
         for j, track in enumerate(tracks):
@@ -295,7 +295,7 @@ def deliver(project: dict, formats: list, vertical: bool, progress: Progress, *,
             edit = compilation.plan(project["clips"], meta["duration"], long_minutes, fps)
             folder = temp / "compilation"
             folder.mkdir()
-            actual = sum(c["end"] - c["start"] for c in edit)
+            actual = sum(compilation.clip_frames(c, fps) for c in edit) / fps
             label = "Compilation" if lang == "en" else "Compilação"
             long_meta = dict(meta, sequence_name=f"{label} — {Path(meta['path']).stem}",
                              marker_kind="Chapter" if lang == "en" else "Capítulo")
@@ -303,8 +303,8 @@ def deliver(project: dict, formats: list, vertical: bool, progress: Progress, *,
             requested = "Requested" if lang == "en" else "Solicitado"
             summary = f"{requested}: {long_minutes} min  ·  Total: {compilation.stamp(actual)}"
             (folder / "markers.txt").write_text(
-                summary + "\n\n" + compilation.marker_sheet(edit, lang, True), encoding="utf-8-sig")
-            compilation.render_movie(folder, meta, edit, fps, lang, progress)
+                summary + "\n\n" + compilation.marker_sheet(edit, lang, compilation=True, fps=fps), encoding="utf-8-sig")
+            compilation.render_movie(folder, meta, edit, fps, progress)
         if clips:
             (temp / "shorts-markers.txt").write_text(compilation.marker_sheet(clips, lang), encoding="utf-8-sig")
         if "xml" in formats:

@@ -12,7 +12,7 @@ from .media import ffmpeg, select_audio_track
 def plan(clips, duration, minutes, fps):
     if type(minutes) is not int or minutes < 1:
         raise ValueError("Informe a duração em minutos inteiros. / Enter a positive whole number of minutes.")
-    total = max(1, round(duration * fps))
+    total = max(1, math.ceil(duration * fps))
     budget = min(total, round(minutes * 60 * fps))
     blocked = sorted((max(0, math.floor(c["start"] * fps)), min(total, math.ceil(c["end"] * fps)))
                      for c in clips if c.get("status") == "rejected")
@@ -26,8 +26,8 @@ def plan(clips, duration, minutes, fps):
     # Give each peak its own non-overlapping piece of the source timeline.
     peaks = {}
     for c in clips:
-        if c.get("status") != "rejected":
-            peak = min(total - 1, max(0, round(c["peak"] * fps)))
+        if c.get("status") != "rejected" and 0 <= c["peak"] < duration:
+            peak = min(total - 1, max(0, math.floor(c["peak"] * fps)))
             if peak not in peaks or c["score"] > peaks[peak]["score"]:
                 peaks[peak] = c
     scenes = []
@@ -41,16 +41,29 @@ def plan(clips, duration, minutes, fps):
     if not scenes:
         raise ValueError("Nenhum destaque disponível para a compilação. / No eligible highlights for the compilation.")
     ranked = sorted(scenes, key=lambda s: -s["clip"]["score"])
-    # First take a scene of up to one minute around each strongest peak.
-    # If highlights are sparse, extend their context up to the requested budget.
-    for cap in (round(60 * fps), total):
-        for s in ranked:
-            extra = min(budget, min(cap, s["right"] - s["left"]) - s["length"])
-            s["length"] += extra
-            budget -= extra
-            if not budget:
-                break
-        if not budget:
+    # Select by score, counting fractional frames cumulatively: an NTSC
+    # minute is not a whole number of frames.
+    selected = []
+    nominal_frames = 0.0
+    for scene in ranked:
+        selected.append(scene)
+        nominal_frames += min(scene["right"] - scene["left"], 60 * fps)
+        if round(nominal_frames) >= budget:
+            break
+
+    # Share the context across the chosen moments. Fill short source ranges
+    # first, then redistribute their unused share among the remaining scenes.
+    by_capacity = sorted(selected, key=lambda s: s["right"] - s["left"])
+    for i, scene in enumerate(by_capacity):
+        remaining = len(by_capacity) - i
+        share, extra = divmod(budget, remaining)
+        capacity = scene["right"] - scene["left"]
+        if capacity <= share:
+            scene["length"] = capacity
+            budget -= capacity
+        else:
+            for rank, item in enumerate(sorted(by_capacity[i:], key=lambda s: -s["clip"]["score"])):
+                item["length"] = share + int(rank < extra)
             break
 
     edit = []
@@ -60,7 +73,7 @@ def plan(clips, duration, minutes, fps):
             start = max(s["left"], min(s["right"] - length, s["peak"] - min(length-1, round(length * 0.55))))
             end = start + length
             edit.append(dict(s["clip"], start=start/fps, end=min(duration, end/fps),
-                             peak=max(start/fps, min((end-1)/fps, s["clip"]["peak"]))))
+                             source_in_frame=start, source_out_frame=end))
     return edit
 
 
@@ -78,7 +91,13 @@ def title(clip):
     return name or "Highlight"
 
 
-def marker_sheet(clips, lang, compilation=False):
+def clip_frames(clip, fps):
+    if "source_out_frame" in clip:
+        return clip["source_out_frame"] - clip["source_in_frame"]
+    return max(1, round(clip["end"] * fps) - round(clip["start"] * fps))
+
+
+def marker_sheet(clips, lang, compilation=False, fps=None):
     en = lang == "en"
     heading = ("Compilation" if en else "Compilação") if compilation else "Shorts"
     lines = [heading, ""]
@@ -89,9 +108,14 @@ def marker_sheet(clips, lang, compilation=False):
         local = offset if compilation else 0
         for key, label in (("start", "Start" if en else "Início"), ("peak", "Peak" if en else "Pico"),
                            ("end", "End" if en else "Fim")):
-            lines.append(f"  {label:<7} {stamp(local+c[key]-c['start'])}   ·   VOD {stamp(c[key])}")
+            pos = c[key] - c["start"]
+            if compilation and fps is not None:
+                length = clip_frames(c, fps)
+                frame = min(length - 1, max(0, round(c[key] * fps) - round(c["start"] * fps)))
+                pos = (length if key == "end" else frame) / fps
+            lines.append(f"  {label:<7} {stamp(local + pos)}   ·   VOD {stamp(c[key])}")
         lines.append("")
-        offset += c["end"] - c["start"]
+        offset += clip_frames(c, fps) / fps if compilation and fps is not None else c["end"] - c["start"]
     return "\n".join(lines) + "\n"
 
 
@@ -106,7 +130,7 @@ def chapters_file(path, chapters):
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def render_movie(folder, meta, edit, fps, lang, progress):
+def render_movie(folder, meta, edit, fps, progress):
     audio = bool(meta.get("audio_tracks") or meta.get("channels"))
     audio_map = select_audio_track(meta, int(meta.get("selected_audio_track", -1)))[0]
     chapters = []
@@ -116,7 +140,7 @@ def render_movie(folder, meta, edit, fps, lang, progress):
         cursor = 0
         for i, clip in enumerate(edit):
             progress("render", i / (len(edit) + 1))
-            frames = max(1, round(clip["end"] * fps) - round(clip["start"] * fps))
+            frames = clip_frames(clip, fps)
             length = frames / fps
             # Encode video once. Joining PCM first avoids AAC padding at every cut.
             name = f"part-{i}.mkv"
