@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 from vodcut.core import CACHE, config, identity, key, read, save
+from vodcut.transcript import review_snippet, save_review
 
 
 def emit(**message):
@@ -102,7 +103,7 @@ def run(request):
                     ):
                         if name in previous:
                             clip[name] = previous[name]
-        save(review, project)
+        save_review(review, project)
         save(CACHE / "last.json", ref)
         return ""
 
@@ -128,7 +129,7 @@ def run(request):
                     c["status"] = target_status
             elif c.get("status", "pending") in ("", "pending"):
                 c["status"] = target_status
-        save(review, project)
+        save_review(review, project)
         return ""
 
     clip = next(c for c in project["clips"] if c["id"] == request["id"])
@@ -137,7 +138,6 @@ def run(request):
         raise ValueError("O pico precisa estar dentro do corte. / Keep the peak inside the clip.")
     if action == "edit":
         from vodcut.classify import normalize_category, normalize_hashtags
-        from vodcut.transcript import snippet
 
         name = request["name"].strip()
         if not name or request["status"] not in ("pending", "approved", "rejected"):
@@ -147,7 +147,7 @@ def run(request):
             start=start,
             end=end,
             status=request["status"],
-            transcript=snippet(project["segments"], start, end),
+            transcript=review_snippet(review, project, start, end),
         )
         if request.get("category"):
             cat = normalize_category(request["category"])
@@ -165,7 +165,7 @@ def run(request):
                 lang=meta.get("output_language", "pt"),
             )
         clip.update(updates)
-        save(review, project)
+        save_review(review, project)
         return ""
     if action == "preview":
         from vodcut.media import ffmpeg, select_audio_track

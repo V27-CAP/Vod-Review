@@ -123,6 +123,37 @@ class WorkerTests(unittest.TestCase):
         save(self.cache / "last.json", {"project": project_id, "run": run_id})
         return project_id, run_id, review_path
 
+    def test_large_legacy_review_keeps_words_across_indexed_blocks(self):
+        project_id, run_id, review_path = self._seed_review()
+        project = read(review_path)
+        segments = [
+            dict(start=i, end=i+1, text=f"fala {i}", words=[
+                dict(start=i, end=i+0.5, text=f" início{i}"),
+                dict(start=i+0.5, end=i+1, text=f" fim{i}"),
+            ])
+            for i in range(260)
+        ]
+        project["segments"] = segments
+        project["meta"]["duration"] = 260
+        clip = project["clips"][0]
+        clip.update(start=127.5, end=128.5, peak=128)
+        save(review_path, project)
+        edit = dict(action="edit", project=project_id, run=run_id, cancel=str(self.cancel),
+                    id=clip["id"], name="Corte", start=127.5, end=128.5, status="approved")
+        with mock.patch.object(self.worker, "CACHE", self.cache):
+            self.worker.run(edit)
+            migrated = read(review_path)
+            self.assertNotIn("segments", migrated)
+            index = migrated["transcript_index"]
+            self.assertEqual(len(index["blocks"]), 3)
+            transcript_file = review_path.parent / f"transcript-{index['sha256']}.jsonl"
+            original = transcript_file.stat().st_mtime_ns
+            self.worker.run(edit)
+            saved = read(review_path)
+            self.assertEqual(saved["clips"][0]["transcript"], "fim127 início128")
+            self.assertEqual(transcript_file.stat().st_mtime_ns, original)
+            self.assertEqual(saved["transcript_index"], index)
+
     def test_analyze_presets_fast_transcription_and_speech_language(self):
         captured: dict = {}
 

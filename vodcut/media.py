@@ -353,7 +353,9 @@ def prepare(meta: dict, root: Path, cfg: dict, progress: Progress) -> tuple[list
                     pcm = np.frombuffer(stream.readframes(stream.getnframes()), "<i2")
                 if not pcm.any():
                     return []
-                samples = pcm.astype(np.float32) / 32768
+                samples = pcm.astype(np.float32)
+                del pcm
+                samples *= 1 / 32768
                 if model is None:
                     from faster_whisper import WhisperModel
                     from faster_whisper.utils import download_model

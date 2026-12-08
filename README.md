@@ -31,6 +31,8 @@ Em **Exportar…**, escolha **Shorts e compilação** para gerar os dois juntos,
 4. To explicitly start the optional browser interface for development, run `.venv\Scripts\python -m vodcut serve`. The desktop EXE uses direct process communication and starts without an HTTP service.
 5. Choose **Carregar VOD / Load VOD**. Browse to an MP4, MKV or MOV, or paste its full path. Add a chat file if available. Select signals and duration limits, then start analysis. Choose **EN** or **PT** in the header to switch languages.
 
+Para fazer backup de uma revisão, copie a pasta inteira do projeto em `VODCut-data`. Em VODs com transcrições longas, o texto e os tempos de cada palavra ficam em um arquivo `transcript-*.jsonl` ao lado da revisão.
+
 Analysis uses local files and CPU INT8 inference, including on a machine with an AMD RX 570. The local server binds to loopback. The browser uses bundled assets and accesses the video through the local backend. Disk space and processing time are the practical constraints. A four-hour recording uses about 461 MB of PCM cache and an eight-hour recording uses about 922 MB, plus previews, transcripts, model weights and any requested exports.
 
 ### Manual setup

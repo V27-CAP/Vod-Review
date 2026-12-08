@@ -23,7 +23,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .core import CACHE, PRESETS, ROOT, apply_preset, config, identity, key, read, save
 from .detector import detect
 from .media import ffmpeg, probe, select_audio_track
-from .transcript import snippet
+from .transcript import review_snippet, save_review
 
 WEB = Path(__file__).parent / "web"
 _SPEECH_LANG_RE = re.compile(r"^(?:auto|[a-z]{2,3})$")
@@ -149,7 +149,7 @@ class Desk:
             return lock
 
     def persist(self) -> None:
-        save(self.file(self.project), self.project)
+        self.project = save_review(self.file(self.project), self.project)
         save(self.current, {k: self.project[k] for k in ("project", "run")})
 
     def begin(self, work) -> None:
@@ -307,7 +307,7 @@ def create_app(cfg_path: Path = ROOT / "config.toml") -> FastAPI:
     @app.get("/api/state")
     def state():
         with desk.lock:
-            p = {k: v for k, v in desk.project.items() if k != "segments"} if desk.project else None
+            p = {k: v for k, v in desk.project.items() if k not in ("segments", "transcript_index")} if desk.project else None
             cfg = config(cfg_path)
             judge_defaults = {
                 k: v for k, v in cfg.get("judge", {}).items() if k != "api_key"
@@ -400,7 +400,7 @@ def create_app(cfg_path: Path = ROOT / "config.toml") -> FastAPI:
                 start=form.start,
                 end=form.end,
                 status=form.status,
-                transcript=snippet(p["segments"], form.start, form.end),
+                transcript=review_snippet(desk.file(p), p, form.start, form.end),
             )
             if form.category is not None:
                 cat = normalize_category(form.category)
