@@ -701,7 +701,7 @@ class ExportImprovementsTests(unittest.TestCase):
                 )
                 self.assertIn("0:a:1?", args)
                 neg_idx = args.index("-avoid_negative_ts")
-                self.assertEqual(args[neg_idx + 1], "make_zero")
+                self.assertEqual(args[neg_idx + 1], "disabled")
             self.assertTrue((dest / "001-clip.mp4").is_file())
 
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,6 +42,7 @@ type persistedUserOptions struct {
 	Max            int         `json:"max"`
 	Limit          int         `json:"limit"`
 	ExportFormats  []string    `json:"export_formats,omitempty"`
+	LongMinutes    int         `json:"long_minutes,omitempty"`
 	ExportVertical *bool       `json:"export_vertical,omitempty"`
 }
 
@@ -120,6 +122,9 @@ func (u *desk) loadUserOptions() {
 			u.exportFormats = valid
 		}
 	}
+	if saved.LongMinutes > 0 {
+		u.longMinutes = saved.LongMinutes
+	}
 	if saved.ExportVertical != nil {
 		u.exportVertical = *saved.ExportVertical
 	}
@@ -156,6 +161,7 @@ func (u *desk) saveUserOptions() {
 		Limit:          o.limit,
 		ExportFormats:  append([]string(nil), u.exportFormats...),
 		ExportVertical: &vertical,
+		LongMinutes:    u.longMinutes,
 	}
 	b, err := json.MarshalIndent(saved, "", "  ")
 	if err != nil {
@@ -658,37 +664,91 @@ func (u *desk) exportDialog() {
 	if len(defaultChecked) == 0 {
 		defaultChecked["xml"] = true
 	}
-	children := []Widget{Label{Text: u.t("Exportar cortes aprovados", "Export approved clips"), Font: font(14, true)}}
-	for i, label := range labels {
-		children = append(children, CheckBox{AssignTo: &checks[i], Text: label, Checked: defaultChecked[formats[i]]})
+	hasApproved := false
+	for _, clip := range u.project.Clips {
+		if clip.Status == "approved" {
+			hasApproved = true
+			break
+		}
 	}
-	children = append(children, PushButton{Text: u.t("Editar texto do corte selecionado…", "Edit selected clip’s post…"), OnClicked: func() { d.Cancel(); u.showEditor(true) }})
+	modes := []string{u.t("Compilação de destaques", "Highlight compilation")}
+	if hasApproved {
+		modes = []string{u.t("Shorts aprovados", "Approved Shorts"), u.t("Shorts e compilação", "Shorts and compilation"), modes[0]}
+	}
+	var mode *walk.ComboBox
+	var shortBox, longBox *walk.Composite
+	var minutes *walk.NumberEdit
+	useShorts := func() bool { return hasApproved && mode.CurrentIndex() != 2 }
+	useLong := func() bool { return !hasApproved || mode.CurrentIndex() != 0 }
+	maxMinutes := max(1, int(math.Ceil(u.project.Meta.Duration/60)))
+	initialMinutes := min(max(1, u.longMinutes), maxMinutes)
+	shortFields := []Widget{}
+	for i, label := range labels {
+		shortFields = append(shortFields, CheckBox{AssignTo: &checks[i], Text: label, Checked: defaultChecked[formats[i]]})
+	}
+	shortFields = append(shortFields, CheckBox{AssignTo: &vertical, Checked: u.exportVertical, Text: u.t("Formato vertical para Shorts (1080 × 1920)", "Vertical Shorts (1080 × 1920)")},
+		PushButton{Text: u.t("Editar texto do corte selecionado…", "Edit selected clip’s post…"), Enabled: u.clip() != nil, OnClicked: func() { d.Cancel(); u.showEditor(true) }})
 	var selected []string
+	var requested int
 	portrait := u.exportVertical
-	children = append(children, CheckBox{AssignTo: &vertical, Checked: u.exportVertical, Text: u.t("Sequência do Premiere em 1080 × 1920", "1080 × 1920 Premiere sequence")},
+	children := []Widget{
+		Label{Text: u.t("O que você quer exportar?", "What do you want to export?"), Font: font(14, true)},
+		ComboBox{AssignTo: &mode, Model: modes, CurrentIndex: 0, OnCurrentIndexChanged: func() {
+			if shortBox != nil && longBox != nil {
+				shortBox.SetVisible(useShorts())
+				longBox.SetVisible(useLong())
+				d.SetSize(d.MinSize())
+			}
+		}},
+		Label{Visible: !hasApproved, Text: u.t("Aprove um corte para também exportar Shorts.", "Approve a clip to also export Shorts.")},
+		Composite{AssignTo: &shortBox, Visible: hasApproved, Layout: VBox{MarginsZero: true}, Children: shortFields},
+		Composite{AssignTo: &longBox, Visible: !hasApproved, Layout: VBox{MarginsZero: true}, Children: []Widget{
+			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
+				Label{Text: u.t("Duração desejada (minutos)", "Target length (minutes)")},
+				NumberEdit{AssignTo: &minutes, Decimals: 0, MinValue: 1, MaxValue: float64(maxMinutes), Value: float64(initialMinutes), Increment: 1}}},
+			TextLabel{Text: u.t("Reúne os melhores momentos em ordem, com capítulos no MP4 e marcações para o Premiere. A duração pode ser menor se faltar material.", "Combines the strongest moments in order, with MP4 chapters and Premiere markers. The result can be shorter if there is insufficient footage.")},
+		}},
 		Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{HSpacer{}, PushButton{AssignTo: &cancel, Text: u.t("Cancelar", "Cancel"), OnClicked: func() { d.Cancel() }},
 			PushButton{AssignTo: &ok, Text: u.t("Exportar", "Export"), OnClicked: func() {
-				selected = selected[:0]
-				for i, c := range checks {
-					if c.Checked() {
-						selected = append(selected, formats[i])
+				selected = nil
+				if useShorts() {
+					for i, c := range checks {
+						if c.Checked() {
+							selected = append(selected, formats[i])
+						}
+					}
+					if len(selected) == 0 {
+						walk.MsgBox(d, title, u.t("Escolha um formato para os Shorts.", "Choose a format for the Shorts."), walk.MsgBoxIconWarning)
+						return
+					}
+					portrait = vertical.Checked()
+				}
+				if useLong() {
+					requested = int(minutes.Value())
+					if requested < 1 || requested > maxMinutes {
+						walk.MsgBox(d, title, fmt.Sprintf(u.t("Escolha de 1 a %d minutos.", "Choose between 1 and %d minutes."), maxMinutes), walk.MsgBoxIconWarning)
+						return
 					}
 				}
-				if len(selected) == 0 {
-					walk.MsgBox(d, title, u.t("Escolha um formato.", "Choose a format."), walk.MsgBoxIconWarning)
-					return
-				}
-				portrait = vertical.Checked()
 				d.Accept()
-			}}}})
+			}},
+		}},
+	}
 	choice, err := u.dialog(Dialog{AssignTo: &d, Title: u.t("Exportação", "Export"), MinSize: Size{Width: 440}, Layout: VBox{}, DefaultButton: &ok, CancelButton: &cancel, Children: children}).Run(u.mw)
 	if err != nil {
 		u.error(err)
 	} else if choice == walk.DlgCmdOK {
-		u.exportFormats = append([]string(nil), selected...)
-		u.exportVertical = portrait
+		if len(selected) > 0 {
+			u.exportFormats = append([]string(nil), selected...)
+			u.exportVertical = portrait
+		}
+		req := map[string]any{"action": "export", "formats": selected, "vertical": portrait}
+		if requested > 0 {
+			u.longMinutes = requested
+			req["long_minutes"] = requested
+		}
 		u.saveUserOptions()
-		u.operate(map[string]any{"action": "export", "formats": selected, "vertical": portrait})
+		u.operate(req)
 	}
 }
 

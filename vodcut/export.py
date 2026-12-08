@@ -13,6 +13,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+from . import compilation
 from .core import CACHE, Progress, identity, save
 from .media import ffmpeg, select_audio_track
 
@@ -108,7 +109,7 @@ def xml_document(m: dict, clips: list, vertical: bool) -> ET.Element:
     lang = "en" if m.get("output_language") == "en" else "pt"
     root = ET.Element("xmeml", version="4")
     seq = tag(root, "sequence", id="sequence-1")
-    tag(seq, "name", path.stem + " — VODCut")
+    tag(seq, "name", m.get("sequence_name") or path.stem + " — VODCut")
     total = tag(seq, "duration")
     rate(seq, base, ntsc)
     timecode(seq, m, base, ntsc, False)
@@ -172,8 +173,10 @@ def xml_document(m: dict, clips: list, vertical: bool) -> ET.Element:
                 tag(link, "trackindex", max(1, k))
                 tag(link, "clipindex", i)
         marker = tag(seq, "marker")
-        tag(marker, "name", c["name"])
-        tag(marker, "comment", _marker_comment(c, lang))
+        kind = m.get("marker_kind", "Short")
+        tag(marker, "name", f"{kind} {i:02d} — {compilation.title(c)}")
+        source_range = f"VOD {compilation.stamp(c['start'])} – {compilation.stamp(c['end'])}"
+        tag(marker, "comment", source_range + " | " + _marker_comment(c, lang))
         tag(marker, "in", cursor + min(length - 1, max(0, round(c["peak"] * fps) - a)))
         tag(marker, "out", -1)
         cursor += length
@@ -269,12 +272,14 @@ def build_posts_text(clips: list, lang: str = "pt") -> str:
     return "\n\n\n".join(sections) + "\n"
 
 
-def deliver(project: dict, formats: list, vertical: bool, progress: Progress) -> Path:
+def deliver(project: dict, formats: list, vertical: bool, progress: Progress, *, long_minutes: int | None = None) -> Path:
     from .classify import category_label, format_post, normalize_category, normalize_hashtags
 
     clips = sorted((c for c in project["clips"] if c["status"] == "approved"), key=lambda c: c["start"])
-    if not clips:
+    if not clips and (formats or long_minutes is None):
         raise ValueError("No approved clips")
+    if not formats and long_minutes is not None:
+        clips = []
     meta = project["meta"]
     lang = "en" if meta.get("output_language") == "en" else "pt"
     if identity(Path(meta["path"])) != project["project"]:
@@ -285,6 +290,23 @@ def deliver(project: dict, formats: list, vertical: bool, progress: Progress) ->
     dest = shelf / (datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6])
     try:
         progress("export", 0)
+        if long_minutes is not None:
+            _, _, fps = exchange_rate(meta["fps"])
+            edit = compilation.plan(project["clips"], meta["duration"], long_minutes, fps)
+            folder = temp / "compilation"
+            folder.mkdir()
+            actual = sum(c["end"] - c["start"] for c in edit)
+            label = "Compilation" if lang == "en" else "Compilação"
+            long_meta = dict(meta, sequence_name=f"{label} — {Path(meta['path']).stem}",
+                             marker_kind="Chapter" if lang == "en" else "Capítulo")
+            write_xml(folder / "compilation.xml", long_meta, edit, False)
+            requested = "Requested" if lang == "en" else "Solicitado"
+            summary = f"{requested}: {long_minutes} min  ·  Total: {compilation.stamp(actual)}"
+            (folder / "markers.txt").write_text(
+                summary + "\n\n" + compilation.marker_sheet(edit, lang, True), encoding="utf-8-sig")
+            compilation.render_movie(folder, meta, edit, fps, lang, progress)
+        if clips:
+            (temp / "shorts-markers.txt").write_text(compilation.marker_sheet(clips, lang), encoding="utf-8-sig")
         if "xml" in formats:
             write_xml(temp / "sequence.xml", meta, clips, vertical)
         json_rows = []
@@ -350,12 +372,20 @@ def deliver(project: dict, formats: list, vertical: bool, progress: Progress) ->
 
             def _render_clip(i: int, c: dict) -> None:
                 name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", c["name"])[:70].strip(". ") or "clip"
+                length = c["end"] - c["start"]
+                peak = c["peak"] - c["start"]
+                chapter_meta = temp / f".short-{i}.ffmeta"
+                compilation.chapters_file(chapter_meta, [
+                    (0, peak, "Setup" if lang == "en" else "Preparação"),
+                    (peak, length, ("Peak" if lang == "en" else "Pico") + " — " + compilation.title(c)),
+                ])
                 ffmpeg(
                     [
                         "-ss",
                         c["start"],
                         "-i",
                         meta["path"],
+                        "-f", "ffmetadata", "-i", chapter_meta, "-map_chapters", "1",
                         "-t",
                         c["end"] - c["start"],
                         "-map",
@@ -378,13 +408,15 @@ def deliver(project: dict, formats: list, vertical: bool, progress: Progress) ->
                         "fast",
                         "-b:a",
                         "192k",
+                        # MP4 edit lists keep presentation time zero despite encoder delay.
                         "-avoid_negative_ts",
-                        "make_zero",
+                        "disabled",
                         "-movflags",
                         "+faststart",
                     ],
                     temp / f"{i:03d}-{name}.mp4",
                 )
+                chapter_meta.unlink()
 
             progress("render", 0)
             workers = min(4, max(1, (os.cpu_count() or 2) // 2))

@@ -113,7 +113,8 @@ def run(request):
     if action == "export":
         from vodcut.export import deliver
 
-        return str(deliver(project, request["formats"], request["vertical"], progress))
+        options = {"long_minutes": request["long_minutes"]} if "long_minutes" in request else {}
+        return str(deliver(project, request["formats"] or [], request["vertical"], progress, **options))
 
     if action == "bulk_status":
         target_status = request.get("status")

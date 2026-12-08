@@ -21,6 +21,8 @@ With Git LFS installed, run `git lfs pull` to fetch the packaged offline runtime
 
 Na revisão, **Explorar VOD** abre a gravação inteira na janela do corte. Arraste a barra para pesquisar por imagem e solte para ver o quadro original. **Ampliar trecho** concentra a barra em até 30 segundos. Use **−1 quadro** e **+1 quadro** para encontrar a reação. **Iniciar neste quadro** e **Terminar neste quadro** incluem os quadros escolhidos. Aprove o corte ou salve os ajustes para gravar a edição.
 
+Em **Exportar…**, escolha **Shorts e compilação** para gerar os dois juntos, ou **Compilação de destaques** para criar só o vídeo longo. Em **Duração desejada (minutos)**, digite o tempo total, por exemplo 12, 15 ou 20. A compilação usa momentos aprovados ou pendentes, preserva a ordem da live e evita intervalos rejeitados. Se o material disponível for mais curto, o relatório informa a duração realizada. A pasta `compilation` contém o MP4 com capítulos, o XML para o Premiere e as marcações com os tempos da edição e da VOD. Os Shorts aprovados têm um guia `shorts-markers.txt` com início, pico e fim de cada corte.
+
 ## Optional Python CLI and browser interface from source
 
 1. Install **64-bit Python 3.11 or 3.12** from python.org, including the Windows Python launcher and Tcl/Tk.

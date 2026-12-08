@@ -92,6 +92,7 @@ type desk struct {
 	cancelPath, activeAction               string
 	stopTimer                              *time.Timer
 	opts                                   options
+	longMinutes                            int
 	exportFormats                          []string
 	exportVertical                         bool
 	hasDraft                               bool
@@ -211,6 +212,7 @@ func desktop() error {
 		settings:      settings{"red", "en"},
 		filterCat:     "all",
 		filterStatus:  "all",
+		longMinutes:   15,
 		exportFormats: []string{"xml"},
 		opts: options{
 			preset:         "funny_moments",
@@ -444,7 +446,7 @@ func (u *desk) build() error {
 								PushButton{AssignTo: &u.approveAllBtn, Text: t("Aprovar pendentes", "Approve pending"), OnClicked: func() { u.bulkSetPending("approved") }},
 								PushButton{AssignTo: &u.rejectAllBtn, Text: t("Rejeitar pendentes", "Reject pending"), OnClicked: func() { u.bulkSetPending("rejected") }},
 							}},
-							PushButton{AssignTo: &u.export, Text: t("Exportar aprovados…", "Export approved clips…"), OnClicked: u.exportDialog},
+							PushButton{AssignTo: &u.export, Text: t("Exportar…", "Export…"), OnClicked: u.exportDialog},
 						}},
 					}},
 					ScrollView{AssignTo: &u.editorPane, StretchFactor: 6, Background: solid(panel), Layout: Grid{Columns: 1, MarginsZero: true}, Children: []Widget{
@@ -535,8 +537,8 @@ func (u *desk) refreshInterval() {
 	}
 	if c := u.clip(); c != nil {
 		dur := math.Max(0, u.end.Value()-u.start.Value())
-		u.interval.SetText(fmt.Sprintf("%s  –  %s  (%s)    ·    %s",
-			clockPrecise(u.start.Value()),
+		u.interval.SetText(fmt.Sprintf(u.t("Início %s  ·  Pico %s  ·  Fim %s  (%s)  ·  %s", "Start %s  ·  Peak %s  ·  End %s  (%s)  ·  %s"),
+			clockPrecise(u.start.Value()), clockPrecise(c.Peak),
 			clockPrecise(u.end.Value()),
 			formatClipDuration(dur),
 			u.clipCategory.Text(),
@@ -838,10 +840,10 @@ func (u *desk) controls() {
 	for _, w := range []walk.Widget{u.name, u.clipCategory, u.start, u.end, u.contextNote, u.description, u.hashtags, u.explore, u.preview, u.copyPostBtn, u.approve, u.reject, u.save} {
 		w.SetEnabled(has)
 	}
-	approved := false
+	eligible := false
 	for _, c := range u.project.Clips {
-		if c.Status == "approved" {
-			approved = true
+		if c.Status != "rejected" {
+			eligible = true
 			break
 		}
 	}
@@ -859,7 +861,7 @@ func (u *desk) controls() {
 	if u.rejectAllBtn != nil {
 		u.rejectAllBtn.SetEnabled(idle && hasPending)
 	}
-	u.export.SetEnabled(idle && approved)
+	u.export.SetEnabled(idle && eligible)
 	u.stop.SetVisible(u.busy)
 	u.progress.SetVisible(u.busy)
 }
