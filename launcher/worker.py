@@ -111,6 +111,20 @@ def run(request):
     review = CACHE / project_id / f"review-{run_id}.json"
     project = read(review)
     meta = project["meta"]
+    if action in ("short_frame", "short_play", "short_export"):
+        from vodcut.shorts import prepare_short, preview_short
+
+        if identity(Path(meta["path"])) != project_id:
+            raise ValueError("O vídeo de origem mudou. / Source video changed.")
+        clips = [prepare_short(review, project, item) for item in request["shorts"]]
+        if action == "short_export":
+            from vodcut.export import deliver
+
+            return str(deliver(dict(project, clips=clips, shorts_order=True), ["mp4", "csv"], True, progress))
+        progress("preview", 0)
+        path = preview_short(meta, clips[0], cancel.parent, action == "short_frame",
+                             request["guides"], request["position"])
+        return json.dumps({"path": path, "transcript": clips[0]["transcript"]})
     if action == "export":
         from vodcut.export import deliver
 

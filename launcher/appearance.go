@@ -359,7 +359,7 @@ func (u *desk) skin(items []Widget, background walk.Color, primary **walk.PushBu
 				orig = &local
 				w.AssignTo = orig
 			}
-			tab := w.Name == "reviewTab" || w.Name == "editTab" || w.Name == "postTab"
+			tab := w.Name == "reviewTab" || w.Name == "editTab" || w.Name == "postTab" || w.Name == "shortTab" || w.Name == "subTab"
 			w.Font = font(10, true)
 			if tab {
 				w.Font = display(11)
@@ -420,7 +420,7 @@ func (u *desk) preferences() {
 	if u.Lang == "en" {
 		li = 1
 	}
-	choice, err := u.dialog(Dialog{AssignTo: &dlg, Title: t("Preferências", "Preferences"), MinSize: Size{Width: 360}, Layout: VBox{Margins: Margins{20, 18, 20, 18}, Spacing: 10}, DefaultButton: &save, CancelButton: &cancel, Children: []Widget{
+	choice, err := u.dialog(Dialog{AssignTo: &dlg, Title: t("Preferências", "Preferences"), MinSize: Size{Width: 360}, Layout: VBox{Margins: Margins{Left: 20, Top: 18, Right: 20, Bottom: 18}, Spacing: 10}, DefaultButton: &save, CancelButton: &cancel, Children: []Widget{
 		Label{Text: t("Aparência", "Appearance"), Font: font(18, true)},
 		Label{Text: t("Tema do aplicativo", "App theme")}, ComboBox{AssignTo: &theme, Model: []string{t("Vermelho", "Red"), t("Escuro", "Dark"), t("Branco", "Light")}, CurrentIndex: ti},
 		Label{Text: t("Idioma", "Language")}, ComboBox{AssignTo: &lang, Model: []string{"Português", "English"}, CurrentIndex: li},

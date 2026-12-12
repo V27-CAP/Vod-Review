@@ -61,9 +61,9 @@ def save_review(path: Path, project: dict) -> dict:
         temp.unlink(missing_ok=True)
 
 
-def review_snippet(path: Path, project: dict, start: float, end: float) -> str:
+def review_segments(path: Path, project: dict, start: float, end: float) -> list:
     if "segments" in project:
-        return snippet(project["segments"], start, end)
+        return [s for s in project["segments"] if s["end"] > start and s["start"] < end]
     index = project["transcript_index"]
     signature = index["sha256"]
     if not re.fullmatch(r"[0-9a-f]{64}", signature):
@@ -75,5 +75,9 @@ def review_snippet(path: Path, project: dict, start: float, end: float) -> str:
                 break
             if last > start:
                 stream.seek(offset)
-                parts.append(snippet(json.loads(stream.readline()), start, end))
-    return " ".join(part for part in parts if part)
+                parts.extend(s for s in json.loads(stream.readline()) if s["end"] > start and s["start"] < end)
+    return parts
+
+
+def review_snippet(path: Path, project: dict, start: float, end: float) -> str:
+    return snippet(review_segments(path, project, start, end), start, end)

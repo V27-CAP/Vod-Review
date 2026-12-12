@@ -12,13 +12,13 @@ from pathlib import Path
 from .core import Progress, cache, identity, key, log
 
 
-def ffmpeg(args: list, target: Path) -> None:
+def ffmpeg(args: list, target: Path, *, cwd: Path | None = None) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     temp = target.with_name(uuid.uuid4().hex + target.suffix)
     try:
         run = subprocess.run(
             ["ffmpeg", "-nostdin", "-v", "error", "-y", "-filter_threads", "2",
-             "-threads", "2", *map(str, args), "-threads", "2", str(temp)], capture_output=True
+             "-threads", "2", *map(str, args), "-threads", "2", str(temp.resolve())], capture_output=True, cwd=cwd
         )
         if run.returncode:
             raise ValueError(run.stderr.decode(errors="replace")[-1800:] or "FFmpeg failed")

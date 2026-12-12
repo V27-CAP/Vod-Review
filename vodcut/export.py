@@ -275,7 +275,9 @@ def build_posts_text(clips: list, lang: str = "pt") -> str:
 def deliver(project: dict, formats: list, vertical: bool, progress: Progress, *, long_minutes: int | None = None) -> Path:
     from .classify import category_label, format_post, normalize_category, normalize_hashtags
 
-    clips = sorted((c for c in project["clips"] if c["status"] == "approved"), key=lambda c: c["start"])
+    clips = [c for c in project["clips"] if c["status"] == "approved"]
+    if not project.get("shorts_order"):
+        clips.sort(key=lambda c: c["start"])
     if not clips and (formats or long_minutes is None):
         raise ValueError("No approved clips")
     if not formats and long_minutes is not None:
@@ -379,6 +381,14 @@ def deliver(project: dict, formats: list, vertical: bool, progress: Progress, *,
                     (0, peak, "Setup" if lang == "en" else "Preparação"),
                     (peak, length, ("Peak" if lang == "en" else "Pico") + " — " + compilation.title(c)),
                 ])
+                filters = vf
+                work = None
+                if "portrait" in c:
+                    from .shorts import portrait_filter
+
+                    work = temp / f".render-{i}"
+                    work.mkdir()
+                    filters = portrait_filter(c["portrait"], work)
                 ffmpeg(
                     [
                         "-ss",
@@ -393,7 +403,7 @@ def deliver(project: dict, formats: list, vertical: bool, progress: Progress, *,
                         "-map",
                         audio_map,
                         "-vf",
-                        vf,
+                        filters,
                         "-c:v",
                         "libx264",
                         "-crf",
@@ -415,7 +425,10 @@ def deliver(project: dict, formats: list, vertical: bool, progress: Progress, *,
                         "+faststart",
                     ],
                     temp / f"{i:03d}-{name}.mp4",
+                    **({"cwd": work} if work else {}),
                 )
+                if work:
+                    shutil.rmtree(work)
                 chapter_meta.unlink()
 
             progress("render", 0)

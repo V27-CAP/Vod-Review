@@ -184,7 +184,7 @@ func (u *desk) facecamDialog(owner walk.Form, videoPath string, probed ProbeResu
 		CancelButton:  &cancelBtn,
 		Size:          Size{Width: 780, Height: 560},
 		MinSize:       Size{Width: 600, Height: 440},
-		Layout:        VBox{Margins: Margins{14, 12, 14, 12}, Spacing: 8},
+		Layout:        VBox{Margins: Margins{Left: 14, Top: 12, Right: 14, Bottom: 12}, Spacing: 8},
 		Children: []Widget{
 			Label{Text: t("Clique e arraste sobre o quadro do vídeo para marcar a região da facecam.", "Click and drag on the video frame to mark the facecam region."), Font: font(10, true)},
 			CustomWidget{

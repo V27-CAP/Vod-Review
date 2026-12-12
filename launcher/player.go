@@ -98,6 +98,9 @@ func playerPath() (string, error) {
 func (u *desk) videoBounds(frame *walk.Composite) walk.Rectangle {
 	r := frame.ClientBoundsPixels()
 	w, h := u.project.Meta.Width, u.project.Meta.Height
+	if u.shorts.active {
+		w, h = 9, 16
+	}
 	if r.Width <= 0 || r.Height <= 0 || w <= 0 || h <= 0 {
 		return r
 	}
@@ -125,6 +128,10 @@ func (u *desk) portablePreview(ctx context.Context, frame, panel *walk.Composite
 	var controls *walk.Composite
 	var play *walk.PushButton
 	paused := false
+	sound := u.t("Ativar/desativar som", "Toggle sound")
+	if u.shorts.active {
+		sound = u.t("Som", "Mute")
+	}
 	row := []Widget{Composite{AssignTo: &controls, Enabled: false, Layout: HBox{MarginsZero: true}, Children: []Widget{
 		PushButton{AssignTo: &play, Text: u.t("Pausar", "Pause"), OnClicked: func() {
 			key(win.VK_SPACE)
@@ -135,9 +142,9 @@ func (u *desk) portablePreview(ctx context.Context, frame, panel *walk.Composite
 				play.SetText(u.t("Pausar", "Pause"))
 			}
 		}},
-		PushButton{Text: "−10 s", OnClicked: func() { key(win.VK_LEFT) }},
-		PushButton{Text: "+10 s", OnClicked: func() { key(win.VK_RIGHT) }},
-		PushButton{Text: u.t("Ativar/desativar som", "Toggle sound"), OnClicked: func() { key('M') }},
+		PushButton{Visible: !u.shorts.active, Text: "−10 s", OnClicked: func() { key(win.VK_LEFT) }},
+		PushButton{Visible: !u.shorts.active, Text: "+10 s", OnClicked: func() { key(win.VK_RIGHT) }},
+		PushButton{Text: sound, OnClicked: func() { key('M') }},
 		HSpacer{},
 	}}}
 	u.skin(row, u.colors().panel, nil)

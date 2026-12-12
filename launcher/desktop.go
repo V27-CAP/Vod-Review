@@ -47,17 +47,19 @@ var statusFilters = []statusFilterDef{
 type settings struct{ Theme, Lang string }
 
 type desk struct {
-	wordmark, editActions       *walk.Composite
-	explore                     *walk.PushButton
-	scrubbing                   bool
-	building, populating        bool
-	cutFields, postFields       *walk.Composite
-	reviewTab, editTab, postTab *walk.PushButton
-	overview                    *walk.CustomWidget
-	editorTitle                 *walk.Label
-	postOpen, editing           bool
-	transcriptBox               *walk.Composite
-	interval                    *walk.Label
+	wordmark, editActions                 *walk.Composite
+	explore                               *walk.PushButton
+	scrubbing                             bool
+	building, populating                  bool
+	cutFields, postFields                 *walk.Composite
+	reviewTab, editTab, postTab, shortTab *walk.PushButton
+	nav                                   *walk.Composite
+	shorts                                *shortsDesk
+	overview                              *walk.CustomWidget
+	editorTitle                           *walk.Label
+	postOpen, editing                     bool
+	transcriptBox                         *walk.Composite
+	interval                              *walk.Label
 
 	previewCancel       context.CancelFunc
 	previewHost         *walk.Composite
@@ -285,6 +287,7 @@ func desktop() error {
 					u.cancelTask()
 				}
 			}
+			u.shorts.close()
 			u.stopPreview()
 		})
 		u.mw.Run()
@@ -327,6 +330,7 @@ func (u *desk) appearance(theme, lang string) {
 
 func (u *desk) build() error {
 	u.building = true
+	u.shorts = &shortsDesk{u: u}
 	defer func() { u.building = false }()
 	t := u.t
 	p := u.colors()
@@ -364,7 +368,7 @@ func (u *desk) build() error {
 			}
 		},
 		Children: []Widget{
-			Composite{MaxSize: Size{Height: 64}, Background: solid(body), Layout: HBox{Margins: Margins{18, 12, 18, 12}, Spacing: 10}, Children: []Widget{
+			Composite{MaxSize: Size{Height: 64}, Background: solid(body), Layout: HBox{Margins: Margins{Left: 18, Top: 12, Right: 18, Bottom: 12}, Spacing: 10}, Children: []Widget{
 				brandMark(p),
 				Composite{AssignTo: &u.wordmark, Layout: HBox{MarginsZero: true, Spacing: 6}, Children: []Widget{
 					Label{Text: "VODCUT", Font: display(19), TextColor: ink},
@@ -387,8 +391,15 @@ func (u *desk) build() error {
 					PushButton{Name: "primary", AssignTo: &u.export, Text: t("Exportar…", "Export…"), MinSize: Size{Width: 116, Height: 35}, OnClicked: u.exportDialog},
 				}},
 			}},
-			Composite{StretchFactor: 50, Background: solid(body), Layout: VBox{Alignment: AlignHNearVNear, Margins: Margins{0, 0, 0, 6}, Spacing: 5}, Children: []Widget{
+			Composite{StretchFactor: 50, Background: solid(body), Layout: VBox{Alignment: AlignHNearVNear, Margins: Margins{Left: 0, Top: 0, Right: 0, Bottom: 6}, Spacing: 5}, Children: []Widget{
 				u.welcomePanel(),
+				Composite{AssignTo: &u.nav, Visible: false, Background: solid(panel), Layout: HBox{Margins: Margins{Left: 12, Top: 0, Right: 12, Bottom: 0}, Spacing: 6}, Children: []Widget{
+					PushButton{Name: "reviewTab", AssignTo: &u.reviewTab, Text: "EDITOR", MinSize: Size{Height: 35}, OnClicked: func() { u.shorts.close(); u.editing = false; u.showEditor(false) }},
+					PushButton{Name: "editTab", AssignTo: &u.editTab, Text: t("AJUSTAR CORTE", "TRIM CLIP"), MinSize: Size{Height: 35}, OnClicked: func() { u.shorts.close(); u.editing = true; u.showEditor(false) }},
+					PushButton{Name: "postTab", AssignTo: &u.postTab, Text: t("TEXTO DO POST", "POST TEXT"), MinSize: Size{Height: 35}, OnClicked: func() { u.shorts.close(); u.showEditor(true) }},
+					PushButton{Name: "shortTab", AssignTo: &u.shortTab, Text: "SHORTS", MinSize: Size{Height: 35}, OnClicked: u.shorts.open}, HSpacer{},
+				}},
+				u.shorts.view(),
 				PushButton{AssignTo: &u.paneSwitch, Visible: false, OnClicked: func() {
 					u.listOpen = !u.listOpen
 					if u.listOpen {
@@ -403,7 +414,7 @@ func (u *desk) build() error {
 				}},
 				Composite{AssignTo: &u.reviewArea, StretchFactor: 30, Visible: false, Layout: HBox{MarginsZero: true, SpacingZero: true}, Children: []Widget{
 					ScrollView{AssignTo: &u.queuePane, StretchFactor: 2, MinSize: Size{Width: queueWidth}, MaxSize: Size{Width: queueWidth}, Background: solid(body), Layout: Grid{MarginsZero: true, Columns: 1}, Children: []Widget{
-						Composite{Background: solid(body), Layout: VBox{Margins: Margins{16, 12, 16, 12}, Spacing: 9}, Children: []Widget{
+						Composite{Background: solid(body), Layout: VBox{Margins: Margins{Left: 16, Top: 12, Right: 16, Bottom: 12}, Spacing: 9}, Children: []Widget{
 							Composite{Layout: HBox{MarginsZero: true, Spacing: 9}, MaxSize: Size{Height: 28}, Children: []Widget{
 								Composite{Background: solid(p.accent), MinSize: Size{Width: 4, Height: 20}, MaxSize: Size{Width: 4, Height: 20}, Layout: VBox{MarginsZero: true, SpacingZero: true}},
 								Label{AssignTo: &u.queueTitle, Font: display(14), TextColor: ink, EllipsisMode: EllipsisEnd, NoPrefix: true}, HSpacer{},
@@ -471,13 +482,7 @@ func (u *desk) build() error {
 						}},
 					}},
 					ScrollView{AssignTo: &u.editorPane, StretchFactor: 7, Background: solid(panel), Layout: Grid{Columns: 1, MarginsZero: true}, Children: []Widget{
-						Composite{Background: solid(panel), Layout: VBox{Margins: Margins{20, 10, 20, 14}, Spacing: 9}, Children: []Widget{
-							Composite{Layout: HBox{MarginsZero: true, Spacing: 6}, Children: []Widget{
-								PushButton{Name: "reviewTab", AssignTo: &u.reviewTab, Text: "EDITOR", MinSize: Size{Height: 35}, OnClicked: func() { u.editing = false; u.showEditor(false) }},
-								PushButton{Name: "editTab", AssignTo: &u.editTab, Text: t("AJUSTAR CORTE", "TRIM CLIP"), MinSize: Size{Height: 35}, OnClicked: func() { u.editing = true; u.showEditor(false) }},
-								PushButton{Name: "postTab", AssignTo: &u.postTab, Text: t("TEXTO DO POST", "POST TEXT"), MinSize: Size{Height: 35}, OnClicked: func() { u.showEditor(true) }},
-								HSpacer{},
-							}},
+						Composite{Background: solid(panel), Layout: VBox{Margins: Margins{Left: 20, Top: 10, Right: 20, Bottom: 14}, Spacing: 9}, Children: []Widget{
 							Label{AssignTo: &u.editorTitle, Font: display(18), TextColor: ink, EllipsisMode: EllipsisEnd, NoPrefix: true},
 							ImageView{AssignTo: &u.image, Background: solid(rgb(0x09090b)), Mode: ImageViewModeZoom, MinSize: Size{Height: 106}, StretchFactor: 10},
 							Composite{AssignTo: &u.previewHost, Visible: false, StretchFactor: 10, Layout: VBox{MarginsZero: true}},
@@ -523,7 +528,7 @@ func (u *desk) build() error {
 						}},
 					}},
 				}},
-				Composite{Layout: HBox{Margins: Margins{16, 1, 16, 1}}, Children: []Widget{
+				Composite{Layout: HBox{Margins: Margins{Left: 16, Top: 1, Right: 16, Bottom: 1}}, Children: []Widget{
 					Label{AssignTo: &u.status, Font: font(9, false), TextColor: muted, StretchFactor: 3, EllipsisMode: EllipsisEnd, NoPrefix: true, Text: ""},
 					ProgressBar{AssignTo: &u.progress, MaxValue: 100, MaxSize: Size{Width: 165}, Visible: false},
 					PushButton{AssignTo: &u.stop, Text: t("Parar", "Stop"), Visible: false, OnClicked: u.stopOperation},
@@ -538,6 +543,9 @@ func (u *desk) build() error {
 	u.compact = u.mw.ClientBounds().Width < compactReviewWidth
 	u.mw.SizeChanged().Attach(func() {
 		width := u.mw.ClientBounds().Width
+		if u.shorts.active && width > 0 && (width < compactShortsWidth) != u.shorts.compactBar.Visible() {
+			u.shorts.arrange()
+		}
 		if width <= 0 || (width < compactReviewWidth) == u.compact {
 			return
 		}
@@ -677,7 +685,7 @@ func (u *desk) isTextInputFocused() bool {
 }
 
 func (u *desk) handleReviewKey(key walk.Key) {
-	if u.busy || u.restoring || u.clip() == nil || u.isTextInputFocused() {
+	if u.shorts.active || u.busy || u.restoring || u.clip() == nil || u.isTextInputFocused() {
 		return
 	}
 	switch key {
@@ -849,14 +857,18 @@ func (u *desk) controls() {
 	has := u.clip() != nil && idle
 	review := u.project.Project != ""
 	u.welcome.SetVisible(!review)
-	u.reviewArea.SetVisible(review)
+	u.nav.SetVisible(review)
+	u.reviewArea.SetVisible(review && !u.shorts.active)
+	u.shorts.root.SetVisible(review && u.shorts.active)
+	u.shorts.root.SetEnabled(idle)
+	u.shortTab.SetEnabled(idle)
 	u.arrangeReview()
 	u.load.SetVisible(review)
 	u.welcomeLoad.SetEnabled(idle)
-	u.reviewTab.SetEnabled(has)
+	u.reviewTab.SetEnabled(idle)
 	u.editTab.SetEnabled(has)
 	u.postTab.SetEnabled(has)
-	u.export.SetVisible(review)
+	u.export.SetVisible(review && !u.shorts.active)
 	u.load.SetEnabled(idle)
 	if u.prefsBtn != nil {
 		u.prefsBtn.SetEnabled(idle)

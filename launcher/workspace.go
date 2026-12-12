@@ -61,7 +61,7 @@ func importMark(p palette) Widget {
 
 func (u *desk) welcomePanel() Composite {
 	p, t := u.colors(), u.t
-	return Composite{AssignTo: &u.welcome, Background: solid(p.panel), Layout: VBox{Margins: Margins{18, 10, 18, 10}, Spacing: 12}, Children: []Widget{
+	return Composite{AssignTo: &u.welcome, Background: solid(p.panel), Layout: VBox{Margins: Margins{Left: 18, Top: 10, Right: 18, Bottom: 10}, Spacing: 12}, Children: []Widget{
 		VSpacer{}, importMark(p),
 		TextLabel{Text: t("Encontre os destaques da live", "Find highlights in your stream"), TextAlignment: AlignHCenterVCenter, Font: display(23), TextColor: p.ink},
 		TextLabel{Text: t("Arraste um vídeo MP4, MKV ou MOV para cá.", "Drop an MP4, MKV or MOV video here."), TextAlignment: AlignHCenterVCenter, TextColor: p.muted},
@@ -231,7 +231,10 @@ func (u *desk) arrangeReview() {
 	u.queuePane.SetVisible(!u.compact || list)
 	u.editorPane.SetVisible(!u.compact || !list)
 	u.file.SetVisible(review && !u.compact)
-	u.paneSwitch.SetVisible(review && u.compact)
+	u.paneSwitch.SetVisible(review && u.compact && !u.shorts.active)
+	if u.shorts.active {
+		u.shorts.arrange()
+	}
 	u.paneSwitch.SetEnabled(u.clip() != nil && !u.busy && !u.restoring)
 	if list {
 		u.paneSwitch.SetText(u.t("Abrir corte selecionado", "Open selected clip"))

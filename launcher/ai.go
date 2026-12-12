@@ -285,7 +285,7 @@ func (u *desk) aiConfigDialog(owner walk.Form) bool {
 		DefaultButton: &okBtn,
 		CancelButton:  &cancelBtn,
 		MinSize:       Size{Width: 480},
-		Layout:        VBox{Margins: Margins{18, 14, 18, 14}, Spacing: 8},
+		Layout:        VBox{Margins: Margins{Left: 18, Top: 14, Right: 18, Bottom: 14}, Spacing: 8},
 		Children: []Widget{
 			Label{Text: t("Provedor de IA para categorias, contexto, descrição e hashtags", "AI provider for categories, context, description and hashtags"), Font: font(11, true)},
 			Composite{Layout: Grid{Columns: 2, MarginsZero: true}, Children: []Widget{

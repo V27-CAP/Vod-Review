@@ -383,7 +383,7 @@ func (u *desk) analysisDialog(path string) {
 		DefaultButton: &accept,
 		CancelButton:  &cancel,
 		MinSize:       Size{Width: 560},
-		Layout:        VBox{Margins: Margins{18, 14, 18, 14}, Spacing: 7},
+		Layout:        VBox{Margins: Margins{Left: 18, Top: 14, Right: 18, Bottom: 14}, Spacing: 7},
 		Children: []Widget{
 			Label{Text: t("Vídeo da live", "Stream recording"), Font: font(14, true)},
 			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
@@ -813,6 +813,9 @@ func (u *desk) operate(req map[string]any) {
 	u.cancelPath = filepath.Join(tmp, "cancel")
 	req["project"], req["run"], req["cancel"] = u.project.Project, u.project.Run, u.cancelPath
 	action, _ := req["action"].(string)
+	if action == "analyze" {
+		u.shorts.close()
+	}
 	var activeClip Clip
 	if c := u.clip(); c != nil {
 		activeClip = *c
