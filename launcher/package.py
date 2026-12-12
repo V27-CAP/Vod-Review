@@ -72,7 +72,8 @@ def rewrite_packaged_config(cfg_text: str) -> str:
 def collect_app_files(repo: Path):
     """Return (arcname, bytes) pairs for all repo files placed under app/ in the runtime ZIP."""
     items = []
-    items.append(("app/licenses/OpenSans-LICENSE.txt", (repo / "launcher/fonts/OpenSans-LICENSE.txt").read_bytes()))
+    for license_path in sorted((repo / "launcher/fonts").glob("*-LICENSE.txt")):
+        items.append((f"app/licenses/{license_path.name}", license_path.read_bytes()))
     for name in ("README.md", "requirements.txt"):
         p = repo / name
         if p.is_file():

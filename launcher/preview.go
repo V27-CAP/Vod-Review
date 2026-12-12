@@ -62,7 +62,7 @@ func (u *desk) stopPreview() {
 	cancel()
 	u.previewHost.SetVisible(false)
 	u.image.SetVisible(true)
-	u.preview.SetText(u.t("Reproduzir", "Play"))
+	u.playbackButton(false)
 }
 
 func (u *desk) playPreview(res PreviewResult, clip Clip) {
@@ -432,7 +432,7 @@ func (u *desk) playPreview(res PreviewResult, clip Clip) {
 	}
 	u.image.SetVisible(false)
 	u.previewHost.SetVisible(true)
-	u.preview.SetText(t("Parar prévia", "Stop preview"))
+	u.playbackButton(true)
 	if !mci(fmt.Sprintf("open \"%s\" type mpegvideo alias vodcutpreview parent %d style child", res.Path, frame.Handle())) {
 		nativeControls.SetVisible(false)
 		u.portablePreview(ctx, frame, panel, res.Path, math.Max(0, curClipStart()-previewStart))

@@ -687,7 +687,12 @@ func (u *desk) exportDialog() {
 		shortFields = append(shortFields, CheckBox{AssignTo: &checks[i], Text: label, Checked: defaultChecked[formats[i]]})
 	}
 	shortFields = append(shortFields, CheckBox{AssignTo: &vertical, Checked: u.exportVertical, Text: u.t("Formato vertical para Shorts (1080 × 1920)", "Vertical Shorts (1080 × 1920)")},
-		PushButton{Text: u.t("Editar texto do corte selecionado…", "Edit selected clip’s post…"), Enabled: u.clip() != nil, OnClicked: func() { d.Cancel(); u.showEditor(true) }})
+		PushButton{Text: u.t("Editar texto do corte selecionado…", "Edit selected clip’s post…"), Enabled: u.clip() != nil, OnClicked: func() {
+			d.Cancel()
+			u.listOpen = false
+			u.arrangeReview()
+			u.showEditor(true)
+		}})
 	var selected []string
 	var requested int
 	portrait := u.exportVertical

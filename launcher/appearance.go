@@ -17,9 +17,14 @@ var regularFont []byte
 //go:embed fonts/OpenSans-Bold.ttf
 var boldFont []byte
 
+//go:embed fonts/ChakraPetch-Bold.ttf
+var displayFont []byte
+
+func display(n int) Font { return Font{Family: "Chakra Petch", Bold: true, PointSize: n} }
+
 func loadStudioFonts() {
 	register := syscall.NewLazyDLL("gdi32.dll").NewProc("AddFontMemResourceEx")
-	for _, data := range [][]byte{regularFont, boldFont} {
+	for _, data := range [][]byte{regularFont, boldFont, displayFont} {
 		var count uint32
 		register.Call(uintptr(unsafe.Pointer(&data[0])), uintptr(len(data)), 0, uintptr(unsafe.Pointer(&count)))
 		runtime.KeepAlive(data)
@@ -36,7 +41,7 @@ func (u *desk) colors() palette {
 	case "dark":
 		return palette{rgb(0x14171b), rgb(0x1c2026), rgb(0x242a31), rgb(0x303740), rgb(0xf1f3f5), rgb(0xb5bbc3), rgb(0x424851), rgb(0xfa6671), rgb(0x17191d)}
 	default:
-		return palette{rgb(0x171416), rgb(0x211e20), rgb(0x2c282b), rgb(0x3a3135), rgb(0xfaf5ee), rgb(0xc6babd), rgb(0x4e4045), rgb(0xff5965), rgb(0x231718)}
+		return palette{rgb(0x101013), rgb(0x1b1b1f), rgb(0x232328), rgb(0x302f36), rgb(0xfaf9f9), rgb(0xb6b5bf), rgb(0x4a494f), rgb(0xff3748), rgb(0x120a0c)}
 	}
 }
 
@@ -61,12 +66,13 @@ func init() {
 }
 
 type buttonPaint struct {
-	p                     palette
-	primary, check, combo bool
-	listBrush             win.HBRUSH
-	background            walk.Color
-	text                  func() string
-	dpi                   func() int
+	p                                  palette
+	primary, check, combo, tab, active bool
+	play, stop                         bool
+	listBrush                          win.HBRUSH
+	background                         walk.Color
+	text                               func() string
+	dpi                                func() int
 }
 
 // Win32 reports a small ideal width for some themed buttons. Measure the
@@ -106,6 +112,28 @@ func installPaint(h win.HWND, s buttonPaint) {
 		win.DeleteObject(win.HGDIOBJ(s.listBrush))
 	}
 }
+func (u *desk) playbackButton(playing bool) {
+	h := u.preview.Handle()
+	if s, ok := painted[h]; ok {
+		s.stop = playing
+		painted[h] = s
+	}
+	if playing {
+		u.preview.SetText(u.t("Parar prévia", "Stop preview"))
+	} else {
+		u.preview.SetText(u.t("Reproduzir", "Play"))
+	}
+}
+
+func selectTab(b *walk.PushButton, active bool) {
+	h := b.Handle()
+	if s, ok := painted[h]; ok {
+		s.active = active
+		painted[h] = s
+		win.InvalidateRect(h, nil, false)
+	}
+}
+
 func fillDC(dc win.HDC, r win.RECT, col walk.Color) {
 	brush := win.GetStockObject(win.DC_BRUSH)
 	prev, _, _ := setDCBrushColor.Call(uintptr(dc), uintptr(win.COLORREF(col)))
@@ -146,7 +174,27 @@ func paintProc(h win.HWND, msg uint32, wp, lp, id, data uintptr) uintptr {
 			bg = s.background
 		}
 		state := win.SendMessage(h, win.BM_GETSTATE, 0, 0)
-		fillDC(dc, r, bg)
+		if s.tab {
+			fillDC(dc, r, s.background)
+			fg = s.p.muted
+			if s.active && enabled {
+				fg = s.p.ink
+				fillDC(dc, win.RECT{Left: px(6), Top: r.Bottom - px(3), Right: r.Right - px(6), Bottom: r.Bottom}, s.p.accent)
+			}
+		} else if !s.check {
+			border := s.p.edge
+			if s.primary && enabled {
+				border = s.p.accent
+			}
+			if !enabled {
+				border = s.p.raised
+			}
+			fillDC(dc, r, border)
+			pad := px(1)
+			fillDC(dc, win.RECT{Left: pad, Top: pad, Right: r.Right - pad, Bottom: r.Bottom - pad}, bg)
+		} else {
+			fillDC(dc, r, bg)
+		}
 		if s.check {
 			size := px(17)
 			top := (r.Bottom - size) / 2
@@ -190,6 +238,17 @@ func paintProc(h win.HWND, msg uint32, wp, lp, id, data uintptr) uintptr {
 			r.Left += px(8)
 			r.Right -= px(24)
 		}
+		if s.play {
+			left, center := px(10), r.Bottom/2
+			if s.stop {
+				fillDC(dc, win.RECT{Left: left, Top: center - px(5), Right: left + px(10), Bottom: center + px(5)}, fg)
+			} else {
+				for i := 0; i < 6; i++ {
+					fillDC(dc, win.RECT{Left: left + px(2*i), Top: center - px(6-i), Right: left + px(2*i+2), Bottom: center + px(6-i)}, fg)
+				}
+			}
+			r.Left += px(17)
+		}
 		if s.check || s.combo {
 			flags &^= win.DT_CENTER
 		}
@@ -215,7 +274,7 @@ func paintProc(h win.HWND, msg uint32, wp, lp, id, data uintptr) uintptr {
 	}
 	res, _, _ := nextSubclass.Call(uintptr(h), uintptr(msg), wp, lp)
 	switch msg {
-	case win.CB_SETCURSEL, win.WM_SETFOCUS, win.WM_KILLFOCUS, win.WM_ENABLE, win.BM_SETCHECK, win.BM_SETSTATE, win.WM_SETTEXT:
+	case win.WM_WINDOWPOSCHANGED, win.CB_SETCURSEL, win.WM_SETFOCUS, win.WM_KILLFOCUS, win.WM_ENABLE, win.BM_SETCHECK, win.BM_SETSTATE, win.WM_SETTEXT:
 		if ok {
 			win.InvalidateRect(h, nil, false)
 		}
@@ -290,17 +349,21 @@ func (u *desk) skin(items []Widget, background walk.Color, primary **walk.PushBu
 				return nil
 			}}
 		case ListBox:
-			w.Background = solid(p.field)
+			w.Background = solid(background)
 			items[i] = w
 		case PushButton:
-			isPrimary := w.Name == "primary" || (primary != nil && primary == w.AssignTo)
+			isPrimary := w.Name == "primary" || w.Name == "play" || (primary != nil && primary == w.AssignTo)
 			orig := w.AssignTo
 			var local *walk.PushButton
 			if orig == nil {
 				orig = &local
 				w.AssignTo = orig
 			}
+			tab := w.Name == "reviewTab" || w.Name == "editTab" || w.Name == "postTab"
 			w.Font = font(10, true)
+			if tab {
+				w.Font = display(11)
+			}
 			if w.MinSize.Height == 0 {
 				w.MinSize.Height = 30
 			}
@@ -310,7 +373,7 @@ func (u *desk) skin(items []Widget, background walk.Color, primary **walk.PushBu
 				}
 				btn := *orig
 				b.Defer(func() error { return fitButton(btn, btn.Text(), 20) })
-				installPaint(btn.Handle(), buttonPaint{p: p, primary: isPrimary, background: background, text: btn.Text, dpi: btn.DPI})
+				installPaint(btn.Handle(), buttonPaint{p: p, play: w.Name == "play", tab: tab, primary: isPrimary, background: background, text: btn.Text, dpi: btn.DPI})
 				return nil
 			}}
 		case CheckBox:
